@@ -96,15 +96,67 @@ const EXTRACT_TOOL = {
 
 const EXTRACT_SYSTEM = `You are the deal-intake analyst for First Mile Capital, a New York commercial real estate investment firm (office, retail, mixed-use, notes, development). Colleagues forward prospective deals to the AI assistant mailbox. Extract the facts exactly as stated — never invent numbers. Derive price_psf only from stated price and SF. If cap rate is not stated but NOI and price are, leave cap_rate empty (it will be computed). Use null/omit for anything not in the text. Deals usually arrive as a FORWARDED broker email: the forwarded block starts with a header like "From: Jane Doe <jane@cbre.com>" followed by Sent/To/Subject — take broker_name and broker_email from that original sender (or their signature), never from the First Mile colleague who forwarded it.`;
 
-// ── Step 2: geocode (Nominatim) ──────────────────────────────
-async function geocode(q: string): Promise<{ lat: number; lng: number; display: string } | null> {
-  if (!q || !q.trim()) return null;
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, { headers: { "User-Agent": "FirstMileCapital-DealIntake/1.0 (aiassistant@firstmilecap.com)" } });
-  if (!res.ok) return null;
-  const arr = await res.json();
-  if (!arr?.length) return null;
-  return { lat: parseFloat(arr[0].lat), lng: parseFloat(arr[0].lon), display: arr[0].display_name };
+// ── Step 2: geocode — Nominatim → US Census geocoder → city centroid from the research universe ──
+// Nominatim has been refusing/throttling the edge function since Oct 2026 (41 of 51 deals had no lat/lng),
+// so every deal now falls through to the Census Bureau geocoder (free, no key) and finally to the
+// lat/lng of the deal's own city in market_research_markets (all ~26k US places).
+type Geo = { lat: number; lng: number; display: string; source: string };
+async function geocodeNominatim(q: string): Promise<Geo | null> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { headers: { "User-Agent": "FirstMileCapital-DealIntake/1.0 (aiassistant@firstmilecap.com)" }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const arr = await res.json();
+    if (!arr?.length) return null;
+    return { lat: parseFloat(arr[0].lat), lng: parseFloat(arr[0].lon), display: arr[0].display_name, source: "nominatim" };
+  } catch { return null; }
+}
+async function geocodeCensus(q: string): Promise<Geo | null> {
+  try {
+    const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(q)}&benchmark=Public_AR_Current&format=json`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return null;
+    const m = (await res.json())?.result?.addressMatches?.[0];
+    if (!m?.coordinates) return null;
+    return { lat: Number(m.coordinates.y), lng: Number(m.coordinates.x), display: m.matchedAddress, source: "census" };
+  } catch { return null; }
+}
+async function geocodeCity(sb: any, city?: string, state?: string): Promise<Geo | null> {
+  if (!city || !state) return null;
+  let c = String(city).trim();
+  if (state.toUpperCase() === "NY" && NYC_RE.test(c)) c = "New York";
+  const { data } = await sb.from("market_research_markets").select("name,state,latitude,longitude,population")
+    .ilike("name", `${c.replace(/[%_]/g, "")}%`).eq("state", state.toUpperCase()).not("latitude", "is", null).limit(10);
+  const rows = (data || []).filter((r: any) => townOf(r).toLowerCase() === c.toLowerCase());
+  const r = rows.sort((a: any, b: any) => Number(b.population || 0) - Number(a.population || 0))[0];
+  return r ? { lat: Number(r.latitude), lng: Number(r.longitude), display: `${townOf(r)}, ${r.state} (city centre)`, source: "city_centroid" } : null;
+}
+async function geocodeDeal(sb: any, ex: any): Promise<Geo | null> {
+  const full = [ex.address, ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
+  const cityQ = [ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
+  if (ex.address && full) {
+    const g = (await geocodeCensus(full)) || (await geocodeNominatim(full));
+    if (g) return g;
+  }
+  if (cityQ) { const g = await geocodeNominatim(cityQ); if (g) return { ...g, source: "nominatim_city" }; }
+  return await geocodeCity(sb, ex.city, ex.state);
+}
+// NYC boroughs / neighborhoods are not universe rows under their own names — map them to New York City
+const NYC_RE = /^(long island city|lic|astoria|flushing|jamaica|williamsburg|dumbo|downtown brooklyn|bushwick|greenpoint|sunset park|red hook|queens|brooklyn|bronx|the bronx|manhattan|staten island|new york|new york city|nyc|harlem|midtown|soho|tribeca|chelsea|financial district|ridgewood|forest hills|rego park|bay ridge|park slope|crown heights|bed-stuy|bedford-stuyvesant|mott haven|hunts point|riverdale|fordham|st\.? george)$/i;
+
+// ── Area score: distance-weighted average of the nearest researched towns (same method as the
+// Market Research "Area Report"): weight = 1/(miles+2) over the nearest AREA_N towns within
+// AREA_RADIUS_MI that have a score in the deal's view. A deal sits in a submarket, not in one town.
+const AREA_N = 10, AREA_RADIUS_MI = 30;
+function areaScore(ranked: any[], view: string) {
+  const key = view === "office" ? "office_score" : "score";
+  const pts = ranked.filter((m) => m[key] != null && m.miles <= AREA_RADIUS_MI).slice(0, AREA_N);
+  if (!pts.length) return null;
+  let w = 0, sum = 0;
+  for (const m of pts) { const wi = 1 / (m.miles + 2); w += wi; sum += wi * Number(m[key]); }
+  const score = Math.round((sum / w) * 10) / 10;
+  return { score, tier: tierFor(score), n: pts.length, max_mi: Math.round(pts[pts.length - 1].miles * 10) / 10,
+    markets: pts.map((m) => ({ id: m.id, name: marketLabel(m), miles: Math.round(m.miles * 10) / 10, score: Number(m[key]), weight: Math.round((1 / (m.miles + 2) / w) * 1000) / 10 })) };
 }
 
 function distMi(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -185,7 +237,7 @@ const ASSESS_TOOL = {
 
 const ASSESS_SYSTEM = `You are the acquisitions analyst for First Mile Capital (NYC-based; owns suburban Class A office in NJ/CT, NYC retail/mixed-use, and does note purchases, recaps and ground-up development). First Mile's thesis: buy well-located assets in affluent towns, suburban employment nodes and select cities that the Market Research module ranks highly (composite 0-100; Tier 1 ≥ 85, Tier 2 70-84.9, Tier 3 40-69.9, Tier 4 < 40). The office view weights Office Demand (LEHD payroll jobs in town), Company Concentrations and Relation to Other Asset Classes; the residential view weights Demographics, Education and Quality of Life.
 
-Rules: be direct and analytical; never invent numbers. LEAD WITH THE MARKET: the core of this assessment is how the location scores in our research (composite, tier, rank, category strengths/weaknesses, nearby researched towns). Deal-level financials are a secondary lens. Broker email blasts and calls-for-offers routinely omit price, NOI, cap rate, SF, occupancy and tenancy (they sit behind a deal-room login) — that is normal, not a red flag: mention missing items once, neutrally, as a single line and list them in the "questions" field; do NOT dwell on them or describe the deal as "problematic" for lacking them, and do not let missing data alone pull the recommendation down. Judge (a) market quality from the research scores first, (b) deal metrics vs. what you'd expect for the asset type only where they were actually provided, (c) fit with First Mile's playbook. Recommendation guidance: Pursue = Tier 1-2 market and nothing disclosed argues against it (including when financials are simply not yet disclosed — frame Pursue as "worth requesting the deal room / underwriting"); Review = mixed market signals, a Tier 3 market with an offsetting story, or disclosed deal metrics that look stretched; Pass = weak market (Tier 3-4 with no offsetting story) or clearly mispriced on disclosed numbers. If the nearest researched town is more than ${MATCH_RADIUS_MI} miles away, say the market is outside the research universe and weight your view accordingly. If an IMPORTANT MARKET CAVEAT says the asset sits in a large city / CBD, say plainly that the research score is a proxy for the surrounding metro, not the CBD itself, and base the recommendation mainly on the disclosed deal metrics and what you know about that CBD submarket (naming it as your own view, not research data). Do not describe a CBD location as a "location mismatch" — First Mile does buy NYC and other urban assets; the research module simply doesn't cover cities.`;
+Rules: be direct and analytical; never invent numbers. LEAD WITH THE MARKET: the core of this assessment is how the location scores in our research (composite, tier, rank, category strengths/weaknesses, nearby researched towns). Deal-level financials are a secondary lens. Broker email blasts and calls-for-offers routinely omit price, NOI, cap rate, SF, occupancy and tenancy (they sit behind a deal-room login) — that is normal, not a red flag: mention missing items once, neutrally, as a single line and list them in the "questions" field; do NOT dwell on them or describe the deal as "problematic" for lacking them, and do not let missing data alone pull the recommendation down. Judge (a) market quality from the research scores first, (b) deal metrics vs. what you'd expect for the asset type only where they were actually provided, (c) fit with First Mile's playbook. Recommendation guidance: Pursue = Tier 1-2 market and nothing disclosed argues against it (including when financials are simply not yet disclosed — frame Pursue as "worth requesting the deal room / underwriting"); Review = mixed market signals, a Tier 3 market with an offsetting story, or disclosed deal metrics that look stretched; Pass = weak market (Tier 3-4 with no offsetting story) or clearly mispriced on disclosed numbers. If the nearest researched town is more than ${MATCH_RADIUS_MI} miles away, say the market is outside the research universe and weight your view accordingly. If an IMPORTANT MARKET CAVEAT says the asset sits in a large city / CBD, say plainly that the research score is a proxy for the surrounding metro, not the CBD itself, and base the recommendation mainly on the disclosed deal metrics and what you know about that CBD submarket (naming it as your own view, not research data). Do not describe a CBD location as a "location mismatch" — First Mile does buy NYC and other urban assets. The OPPORTUNITY SCORE is the AREA score: a distance-weighted average (1/(miles+2)) of the nearest researched towns in the deal's view, because a building draws on its submarket, not one municipality; the matched town's own score is shown alongside. When the two differ by more than ~5 points, say which neighbours pull the area up or down. Never say a location is \"not researched\" when nearby researched towns are listed.`;
 
 // ── Report HTML ──────────────────────────────────────────────
 const fmt$ = (n: any) => (n == null || isNaN(Number(n)) ? "—" : "$" + Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 }));
@@ -225,6 +277,8 @@ function buildReport(d: any, m: any, cats: any[], nearby: any[], a: any, view: s
   const marketBlock = m
     ? `<table cellspacing="0" style="width:100%;border-collapse:collapse;margin-top:6px">
         ${row("Matched market", `<a href="${DASHBOARD}/#marketresearch&market=${m.id}" style="color:#0ea5e9;font-weight:600">${esc(marketLabel(m))}</a> <span style="color:#64748b">· ${d.market_distance_mi != null ? d.market_distance_mi.toFixed(1) + " mi from site" : ""}${d.market_distance_mi > MATCH_RADIUS_MI ? ' · <b style="color:#ef4444">outside research radius</b>' : ""}</span>`)}
+        ${d.extracted?.area ? row(`Area score (${view})`, `<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${tierColor(d.extracted.area.tier)};color:#fff;font-weight:700;font-size:12px">T${d.extracted.area.tier ?? "—"}</span> &nbsp;<b>${d.extracted.area.score}</b> / 100 &nbsp;<span style="color:#64748b">distance-weighted over the ${d.extracted.area.n} nearest researched towns (≤ ${d.extracted.area.max_mi} mi): ${d.extracted.area.markets.slice(0, 5).map((x: any) => esc(x.name.replace(/,\s*[A-Z]{2}$/, "")) + " " + x.score).join(" · ")}${d.extracted.area.n > 5 ? " …" : ""}</span>`) : ""}
+        ${d.extracted?.geo_source === "city_centroid" ? row("Location", `<span style="color:#b45309">street address not geocoded — city centre used</span>`) : ""}
         ${row("Population / Median HHI", `${fmtN(m.population)} / ${fmt$(m.median_household_income)}`)}
         ${row("Office score", `<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${tierColor(m.office_tier)};color:#fff;font-weight:700;font-size:12px">T${m.office_tier ?? "—"}</span> &nbsp;<b>${m.office_score ?? "—"}</b> / 100 &nbsp;<span style="color:#64748b">rank #${m.rank_office ?? "—"} of shortlist</span>`)}
         ${row("Residential score", `<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${tierColor(m.tier)};color:#fff;font-weight:700;font-size:12px">T${m.tier ?? "—"}</span> &nbsp;<b>${m.score ?? "—"}</b> / 100 &nbsp;<span style="color:#64748b">rank #${m.rank_residential ?? "—"}</span>`)}
@@ -333,8 +387,8 @@ function buildReplyIntro(deal: any, primary: any, a: any, view: string, xlsxCoun
 <p>Got it — I logged <b>${esc(deal.deal_name || "this deal")}</b> in Deal Tracking and scored it against our Market Research universe.</p>
 <ul style="margin:6px 0 10px 18px;padding:0;font-size:15px">
   ${li("Recommendation", `<b style="color:${recColor(a.recommendation)}">${esc(a.recommendation)}</b> — ${esc(a.headline || "")}`)}
-  ${li("Opportunity score", `<b>${score} / 100</b> (Tier ${deal.opportunity_tier ?? "—"}, ${view} view)`)}
-  ${primary ? li("Market match", `<a href="${DASHBOARD}/#marketresearch&market=${primary.id}" style="color:#0ea5e9">${esc(marketLabel(primary))}</a>${deal.market_distance_mi != null ? ` (${Number(deal.market_distance_mi).toFixed(1)} mi)` : ""} — ranked <b>#${rank ?? "—"}</b> of ~1,970 researched towns in the ${view} view${deal.market_distance_mi > MATCH_RADIUS_MI ? ' · <b style="color:#ef4444">outside research radius</b>' : ""}${deal.extracted?.market_note ? ' · <b style="color:#b45309">proxy — large-city asset</b>' : ""}`) : li("Market match", `<span style="color:#ef4444">none — address could not be matched to a researched town</span>`)}
+  ${li("Opportunity score", `<b>${score} / 100</b> (Tier ${deal.opportunity_tier ?? "—"}, ${view} view${deal.extracted?.area ? `, area score over ${deal.extracted.area.n} nearby towns; matched town ${deal.extracted.town_score ?? "—"}` : ""})`)}
+  ${primary ? li("Market match", `<a href="${DASHBOARD}/#marketresearch&market=${primary.id}" style="color:#0ea5e9">${esc(marketLabel(primary))}</a>${deal.market_distance_mi != null ? ` (${Number(deal.market_distance_mi).toFixed(1)} mi)` : ""} — ranked <b>#${rank ?? "—"}</b> of ~4,400 researched towns in the ${view} view${deal.market_distance_mi > MATCH_RADIUS_MI ? ' · <b style="color:#ef4444">outside research radius</b>' : ""}${deal.extracted?.market_note ? ' · <b style="color:#b45309">proxy — large-city asset</b>' : ""}`) : li("Market match", `<span style="color:#ef4444">none — address could not be matched to a researched town</span>`)}
 </ul>
 <p style="margin:8px 0">
   <a href="${DASHBOARD}/#dealtracking&deal=${deal.id}" style="display:inline-block;background:#0ea5e9;color:#fff;text-decoration:none;font-weight:600;padding:8px 14px;border-radius:8px;margin-right:8px">Open this deal</a>
@@ -356,20 +410,16 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
   if (ex.asking_price && ex.sf && !ex.price_psf) ex.price_psf = Math.round(ex.asking_price / ex.sf);
   if (ex.asking_price && ex.noi && ex.cap_rate == null) ex.cap_rate = Math.round((ex.noi / ex.asking_price) * 10000) / 100;
 
-  // 2. geocode: full address → city/state
+  // 2. geocode: Census / Nominatim on the full address → city → city centroid
   let geo: any = null;
-  if (opts.existing?.latitude) geo = { lat: opts.existing.latitude, lng: opts.existing.longitude };
-  else {
-    const full = [ex.address, ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
-    geo = await geocode(full);
-    if (!geo && (ex.city || ex.zip)) geo = await geocode([ex.city, ex.state, ex.zip].filter(Boolean).join(", "));
-  }
+  if (opts.existing?.latitude) geo = { lat: Number(opts.existing.latitude), lng: Number(opts.existing.longitude), source: opts.existing.extracted?.geo_source || "stored" };
+  else geo = await geocodeDeal(sb, ex);
 
   // 3. market match
   const markets = await loadShortlist(sb);
-  let primary: any = null, nearby: any[] = [], distance: number | null = null;
+  let primary: any = null, nearby: any[] = [], distance: number | null = null, ranked: any[] = [];
   if (geo) {
-    const ranked = markets.filter((m) => m.latitude != null).map((m) => ({ ...m, miles: distMi(geo.lat, geo.lng, m.latitude, m.longitude) })).sort((a, b) => a.miles - b.miles);
+    ranked = markets.filter((m) => m.latitude != null).map((m) => ({ ...m, miles: distMi(geo.lat, geo.lng, m.latitude, m.longitude) })).sort((a, b) => a.miles - b.miles);
     // prefer exact town-name match within radius, else nearest
     const named = ex.city ? ranked.find((m) => townOf(m).toLowerCase() === String(ex.city).toLowerCase() && (!ex.state || m.state === ex.state) && m.miles <= NEARBY_RADIUS_MI) : null;
     primary = named || ranked[0] || null;
@@ -391,8 +441,7 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
       .ilike("name", `${String(ex.city).replace(/[%_]/g, "")}%`).eq("state", ex.state || "").limit(5);
     cityRow = (cityRows || []).find((r: any) => townOf(r).toLowerCase() === String(ex.city).toLowerCase()) || null;
     // NYC boroughs / neighborhoods are not universe rows under their own names — map them to New York City
-    const NYC = /^(long island city|lic|astoria|flushing|jamaica|williamsburg|dumbo|downtown brooklyn|bushwick|greenpoint|sunset park|red hook|queens|brooklyn|bronx|the bronx|manhattan|staten island|new york|new york city|nyc|harlem|midtown|soho|tribeca|chelsea|financial district|ridgewood|forest hills|rego park|bay ridge|park slope|crown heights|bed-stuy|bedford-stuyvesant|mott haven|hunts point|riverdale|fordham|st\.? george)$/i;
-    if (!cityRow && (ex.state || "").toUpperCase() === "NY" && NYC.test(String(ex.city).trim())) {
+    if (!cityRow && (ex.state || "").toUpperCase() === "NY" && NYC_RE.test(String(ex.city).trim())) {
       cityRow = { name: "New York City", state: "NY", population: 8622467, phase: "universe" };
     }
     if (cityRow && cityRow.phase !== "shortlisted" && Number(cityRow.population) > 75000) {
@@ -404,15 +453,18 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
 
   // 4. scoring view + opportunity score
   const view = ["office", "medical", "mixed_use"].includes(ex.asset_type) ? "office" : "residential";
-  const oppScore = primary ? (view === "office" ? primary.office_score : primary.score) : null;
+  const townScore = primary ? (view === "office" ? primary.office_score : primary.score) : null;
+  const area = geo ? areaScore(ranked, view) : null;
+  // Opportunity score = the area (submarket) score; falls back to the matched town when no neighbours are scored
+  const oppScore = area ? area.score : townScore;
   const oppTier = tierFor(oppScore != null ? Number(oppScore) : null);
 
   // 5. assessment
   const marketCtx = primary
-    ? `Matched market: ${marketLabel(primary)} (${distance != null ? distance.toFixed(1) + " mi from site" : "name match"}); pop ${primary.population}, median HHI $${primary.median_household_income}. Office view: ${primary.office_score}/100 Tier ${primary.office_tier} (rank #${primary.rank_office} of ~1,970 shortlisted towns). Residential view: ${primary.score}/100 Tier ${primary.tier} (rank #${primary.rank_residential}). Market thesis: ${primary.thesis || "n/a"}.\nCategory means (${view} view): ${cats.map((c) => `${c.category}=${view === "office" ? c.mean_office : c.mean_res}`).join("; ")}.\nNotable criteria: ${cats.flatMap((c) => c.criteria.filter((k: any) => (view === "office" ? k.active_office : k.active_res)).slice(0, 4).map((k: any) => `${k.name}: ${k.value_text ?? (view === "office" ? k.value_office : k.value_res)}`)).join("; ")}.\nOther researched towns nearby: ${nearby.map((n) => `${marketLabel(n)} ${n.miles}mi (off ${n.office_score}/res ${n.score})`).join(", ") || "none within 25 mi"}.`
-    : `No researched market matched (address not geocodable or none of the ~1,970 shortlisted towns is nearby).`;
+    ? `Matched market: ${marketLabel(primary)} (${distance != null ? distance.toFixed(1) + " mi from site" : "name match"}); pop ${primary.population}, median HHI $${primary.median_household_income}. Office view: ${primary.office_score}/100 Tier ${primary.office_tier} (rank #${primary.rank_office} of ~4,400 shortlisted towns). Residential view: ${primary.score}/100 Tier ${primary.tier} (rank #${primary.rank_residential}). Market thesis: ${primary.thesis || "n/a"}.\nCategory means (${view} view): ${cats.map((c) => `${c.category}=${view === "office" ? c.mean_office : c.mean_res}`).join("; ")}.\nNotable criteria: ${cats.flatMap((c) => c.criteria.filter((k: any) => (view === "office" ? k.active_office : k.active_res)).slice(0, 4).map((k: any) => `${k.name}: ${k.value_text ?? (view === "office" ? k.value_office : k.value_res)}`)).join("; ")}.\nOther researched towns nearby: ${nearby.map((n) => `${marketLabel(n)} ${n.miles}mi (off ${n.office_score}/res ${n.score})`).join(", ") || "none within 25 mi"}.\nArea (submarket) score, ${view} view: ${area ? `${area.score}/100 Tier ${area.tier} — distance-weighted average (1/(mi+2)) of the ${area.n} nearest researched towns within ${area.max_mi} mi; matched-town score ${townScore ?? "n/a"}` : "n/a"}.${geo?.source === "city_centroid" ? " NOTE: the street address could not be geocoded; location = city centre." : ""}`
+    : `No researched market matched (address not geocodable or none of the ~4,400 shortlisted towns is nearby).`;
   const cityCtx = cityNote ? `\nIMPORTANT MARKET CAVEAT: ${cityNote}` : "";
-  const dealCtx = `Deal facts: ${JSON.stringify(ex)}\nScoring view chosen: ${view}. Opportunity score (market composite): ${oppScore ?? "n/a"} (Tier ${oppTier ?? "n/a"}).`;
+  const dealCtx = `Deal facts: ${JSON.stringify(ex)}\nScoring view chosen: ${view}. Opportunity score (area/submarket score, distance-weighted over nearby researched towns): ${oppScore ?? "n/a"} (Tier ${oppTier ?? "n/a"}); matched-town score ${townScore ?? "n/a"}.`;
   const a = await claude(ASSESS_SYSTEM, `${dealCtx}\n\n${marketCtx}${cityCtx}\n\nOriginal email:\n${opts.text.slice(0, 6000)}`, ASSESS_TOOL, 2500);
 
   // 6. persist
@@ -422,7 +474,7 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
     latitude: geo?.lat ?? null, longitude: geo?.lng ?? null,
     asset_type: ex.asset_type, deal_type: ex.deal_type, sf: ex.sf, units: ex.units, asking_price: ex.asking_price, price_psf: ex.price_psf,
     noi: ex.noi, cap_rate: ex.cap_rate, occupancy_pct: ex.occupancy_pct, year_built: ex.year_built, broker: ex.broker, seller: ex.seller, key_tenants: ex.key_tenants,
-    extracted: { ...ex, market_note: cityNote },
+    extracted: { ...ex, market_note: cityNote, geo_source: geo?.source ?? null, geo_display: geo?.display ?? null, town_score: townScore, area },
     market_id: primary?.id ?? null, market_name: primary ? marketLabel(primary) : null, market_distance_mi: distance != null ? Math.round(distance * 10) / 10 : null,
     market_score_res: primary?.score ?? null, market_tier_res: primary?.tier ?? null, market_rank_res: primary?.rank_residential ?? null,
     market_score_office: primary?.office_score ?? null, market_tier_office: primary?.office_tier ?? null, market_rank_office: primary?.rank_office ?? null,

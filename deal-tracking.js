@@ -111,7 +111,7 @@
 
   // ── Data ─────────────────────────────────────────────────
   async function _load() {
-    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,recommendation,status,notes,replied_at,broker_email,broker_name,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
+    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
   }
   async function _loadOne(id) {
     const rows = await window.supaFetch('deal_tracking', `?select=*&id=eq.${id}`);
@@ -184,7 +184,7 @@
             <td class="num">${fmt$k(d.asking_price)}${d.price_psf ? `<div class="dt-sub">${fmt$(d.price_psf)}/SF</div>` : ''}</td>
             <td class="num">${d.cap_rate != null ? Number(d.cap_rate).toFixed(2) + '%' : '—'}</td>
             <td>${d.market_name ? `${esc(d.market_name)} <span class="dt-sub" style="display:inline">${d.market_distance_mi != null ? Number(d.market_distance_mi).toFixed(1) + ' mi' : ''}</span><div class="dt-sub">Office ${tierPill(d.market_tier_office)} ${d.market_score_office ?? '—'} &nbsp; Res ${tierPill(d.market_tier_res)} ${d.market_score_res ?? '—'}</div>` : '<span style="color:#94a3b8">no match</span>'}</td>
-            <td class="num"><b style="font-size:15px">${d.opportunity_score != null ? Number(d.opportunity_score).toFixed(1) : '—'}</b> ${tierPill(d.opportunity_tier)}<div class="dt-sub">${d.scoring_view || ''} view</div></td>
+            <td class="num"><b style="font-size:15px">${d.opportunity_score != null ? Number(d.opportunity_score).toFixed(1) : '—'}</b> ${tierPill(d.opportunity_tier)}<div class="dt-sub">${d.scoring_view || ''} view${d.area_n ? ` · area of ${d.area_n} · town ${d.town_score ?? '—'}` : ''}</div></td>
             <td>${recPill(d.recommendation)}${d.broker_reply_status === 'pending' || d.broker_reply_status === 'sent' ? '<div style="margin-top:3px">' + brokerPill(d, true) + '</div>' : ''}</td>
             <td>${fmtDate(d.created_at)}<div class="dt-sub">${esc(d.submitted_by_name || d.submitted_by || d.source || '')}</div></td>
             <td>${statusSel(d)}</td>
@@ -312,7 +312,7 @@
           <div class="dt-meta" style="margin-top:4px">Submitted ${fmtDate(d.created_at)} by ${esc(d.submitted_by_name || d.submitted_by || d.source)}${d.email_subject ? ` · <i>${esc(d.email_subject)}</i>` : ''}${d.replied_at ? ' · report emailed' : ''}</div>
           <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
             ${recPill(d.recommendation)}
-            <span><b style="font-size:18px">${d.opportunity_score != null ? Number(d.opportunity_score).toFixed(1) : '—'}</b> <span style="color:#64748b">/ 100</span> ${tierPill(d.opportunity_tier)} <span class="dt-meta">${d.scoring_view || ''} view</span></span>
+            <span><b style="font-size:18px">${d.opportunity_score != null ? Number(d.opportunity_score).toFixed(1) : '—'}</b> <span style="color:#64748b">/ 100</span> ${tierPill(d.opportunity_tier)} <span class="dt-meta">${d.scoring_view || ''} view${d.extracted && d.extracted.area ? ` · area score over ${d.extracted.area.n} nearby towns (≤ ${d.extracted.area.max_mi} mi) · matched town ${d.extracted.town_score ?? '—'}` : ''}</span></span>
             ${d.market_id ? `<a href="#marketresearch&market=${d.market_id}" style="color:#0ea5e9;font-size:13.5px">📍 ${esc(d.market_name)} in Market Research ↗</a>` : ''}
             ${brokerPill(d)}
           </div>
