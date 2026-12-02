@@ -562,6 +562,18 @@ serve(async (req: Request) => {
       const r = await handleApprovalReply(sb, email);
       return json(r);
     }
+    if (body.action === "geotest" && body.q) {
+      // diagnostics: raw status of each geocoder as seen from the edge runtime
+      const probe = async (url: string, headers: any = {}) => { try { const r = await fetch(url, { headers, signal: AbortSignal.timeout(10000) }); return `${r.status} ${(await r.text()).slice(0, 160)}`; } catch (e) { return `ERR ${e}`; } };
+      const q = encodeURIComponent(body.q);
+      return json({
+        census: await probe(`https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${q}&benchmark=Public_AR_Current&format=json`),
+        photon: await probe(`https://photon.komoot.io/api/?limit=1&lang=en&q=${q}`),
+        photon_ua: await probe(`https://photon.komoot.io/api/?limit=1&lang=en&q=${q}`, { "User-Agent": "FirstMileCapital-DealIntake/1.0 (aiassistant@firstmilecap.com)" }),
+        nominatim: await probe(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${q}`, { "User-Agent": "FirstMileCapital-DealIntake/1.0 (aiassistant@firstmilecap.com)" }),
+        result: await geocodeDeal(sb, { address: body.q, state: body.state }),
+      });
+    }
     if (body.dealId) {
       const { data: existing, error } = await sb.from("deal_tracking").select("*").eq("id", body.dealId).single();
       if (error || !existing) return json({ error: "deal not found" }, 404);
