@@ -121,6 +121,22 @@ async function geocodeCensus(q: string): Promise<Geo | null> {
     return { lat: Number(m.coordinates.y), lng: Number(m.coordinates.x), display: m.matchedAddress, source: "census" };
   } catch { return null; }
 }
+// Photon (komoot's OSM geocoder, free, no key — same one the Market Research search box uses).
+// Finds NJ/MA/CT townships (Weehawken, Rochelle Park, Westford…) that are not Census "places" and
+// so have no row in market_research_markets, and named properties ("Arsenal Yards, Watertown").
+const US_STATES: Record<string, string> = { AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"District of Columbia",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Michigan",MN:"Minnesota",MS:"Mississippi",MO:"Missouri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",NJ:"New Jersey",NM:"New Mexico",NY:"New York",NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",OR:"Oregon",PA:"Pennsylvania",RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming",PR:"Puerto Rico" };
+async function geocodePhoton(q: string, state?: string): Promise<Geo | null> {
+  try {
+    const url = `https://photon.komoot.io/api/?limit=5&lang=en&bbox=-170,18,-65,72&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const want = state ? US_STATES[state.toUpperCase()] : null;
+    const f = ((await res.json())?.features || []).find((x: any) => x.properties?.countrycode === "US" && (!want || x.properties?.state === want));
+    if (!f) return null;
+    const p = f.properties;
+    return { lat: Number(f.geometry.coordinates[1]), lng: Number(f.geometry.coordinates[0]), display: [p.name, p.street && `${p.housenumber || ""} ${p.street}`.trim(), p.city, p.state].filter(Boolean).join(", "), source: "photon" };
+  } catch { return null; }
+}
 async function geocodeCity(sb: any, city?: string, state?: string): Promise<Geo | null> {
   if (!city || !state) return null;
   let c = String(city).trim();
@@ -135,11 +151,19 @@ async function geocodeDeal(sb: any, ex: any): Promise<Geo | null> {
   const full = [ex.address, ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
   const cityQ = [ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
   if (ex.address && full) {
-    const g = (await geocodeCensus(full)) || (await geocodeNominatim(full));
+    const g = (await geocodeCensus(full)) || (await geocodePhoton(full, ex.state)) || (await geocodeNominatim(full));
     if (g) return g;
   }
-  if (cityQ) { const g = await geocodeNominatim(cityQ); if (g) return { ...g, source: "nominatim_city" }; }
-  return await geocodeCity(sb, ex.city, ex.state);
+  const c = await geocodeCity(sb, ex.city, ex.state);
+  if (c) return c;
+  if (cityQ) {
+    const g = (await geocodePhoton(cityQ, ex.state)) || (await geocodeNominatim(cityQ));
+    if (g) return { ...g, source: g.source + "_city" };
+  }
+  // last resort: the property's own name ("Arsenal Yards — Metro-Boston …" → "Arsenal Yards, MA")
+  const nm = String(ex.deal_name || "").split(/\s[—–-]\s/)[0].trim();
+  if (nm) { const g = await geocodePhoton([nm, ex.state].filter(Boolean).join(", "), ex.state); if (g) return { ...g, source: "photon_name" }; }
+  return null;
 }
 // NYC boroughs / neighborhoods are not universe rows under their own names — map them to New York City
 const NYC_RE = /^(long island city|lic|astoria|flushing|jamaica|williamsburg|dumbo|downtown brooklyn|bushwick|greenpoint|sunset park|red hook|queens|brooklyn|bronx|the bronx|manhattan|staten island|new york|new york city|nyc|harlem|midtown|soho|tribeca|chelsea|financial district|ridgewood|forest hills|rego park|bay ridge|park slope|crown heights|bed-stuy|bedford-stuyvesant|mott haven|hunts point|riverdale|fordham|st\.? george)$/i;
@@ -278,7 +302,7 @@ function buildReport(d: any, m: any, cats: any[], nearby: any[], a: any, view: s
     ? `<table cellspacing="0" style="width:100%;border-collapse:collapse;margin-top:6px">
         ${row("Matched market", `<a href="${DASHBOARD}/#marketresearch&market=${m.id}" style="color:#0ea5e9;font-weight:600">${esc(marketLabel(m))}</a> <span style="color:#64748b">· ${d.market_distance_mi != null ? d.market_distance_mi.toFixed(1) + " mi from site" : ""}${d.market_distance_mi > MATCH_RADIUS_MI ? ' · <b style="color:#ef4444">outside research radius</b>' : ""}</span>`)}
         ${d.extracted?.area ? row(`Area score (${view})`, `<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${tierColor(d.extracted.area.tier)};color:#fff;font-weight:700;font-size:12px">T${d.extracted.area.tier ?? "—"}</span> &nbsp;<b>${d.extracted.area.score}</b> / 100 &nbsp;<span style="color:#64748b">distance-weighted over the ${d.extracted.area.n} nearest researched towns (≤ ${d.extracted.area.max_mi} mi): ${d.extracted.area.markets.slice(0, 5).map((x: any) => esc(x.name.replace(/,\s*[A-Z]{2}$/, "")) + " " + x.score).join(" · ")}${d.extracted.area.n > 5 ? " …" : ""}</span>`) : ""}
-        ${d.extracted?.geo_source === "city_centroid" ? row("Location", `<span style="color:#b45309">street address not geocoded — city centre used</span>`) : ""}
+        ${/city|name/.test(d.extracted?.geo_source || "") ? row("Location", `<span style="color:#b45309">street address not geocoded — city centre used</span>`) : ""}
         ${row("Population / Median HHI", `${fmtN(m.population)} / ${fmt$(m.median_household_income)}`)}
         ${row("Office score", `<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${tierColor(m.office_tier)};color:#fff;font-weight:700;font-size:12px">T${m.office_tier ?? "—"}</span> &nbsp;<b>${m.office_score ?? "—"}</b> / 100 &nbsp;<span style="color:#64748b">rank #${m.rank_office ?? "—"} of shortlist</span>`)}
         ${row("Residential score", `<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${tierColor(m.tier)};color:#fff;font-weight:700;font-size:12px">T${m.tier ?? "—"}</span> &nbsp;<b>${m.score ?? "—"}</b> / 100 &nbsp;<span style="color:#64748b">rank #${m.rank_residential ?? "—"}</span>`)}
@@ -461,7 +485,7 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
 
   // 5. assessment
   const marketCtx = primary
-    ? `Matched market: ${marketLabel(primary)} (${distance != null ? distance.toFixed(1) + " mi from site" : "name match"}); pop ${primary.population}, median HHI $${primary.median_household_income}. Office view: ${primary.office_score}/100 Tier ${primary.office_tier} (rank #${primary.rank_office} of ~4,400 shortlisted towns). Residential view: ${primary.score}/100 Tier ${primary.tier} (rank #${primary.rank_residential}). Market thesis: ${primary.thesis || "n/a"}.\nCategory means (${view} view): ${cats.map((c) => `${c.category}=${view === "office" ? c.mean_office : c.mean_res}`).join("; ")}.\nNotable criteria: ${cats.flatMap((c) => c.criteria.filter((k: any) => (view === "office" ? k.active_office : k.active_res)).slice(0, 4).map((k: any) => `${k.name}: ${k.value_text ?? (view === "office" ? k.value_office : k.value_res)}`)).join("; ")}.\nOther researched towns nearby: ${nearby.map((n) => `${marketLabel(n)} ${n.miles}mi (off ${n.office_score}/res ${n.score})`).join(", ") || "none within 25 mi"}.\nArea (submarket) score, ${view} view: ${area ? `${area.score}/100 Tier ${area.tier} — distance-weighted average (1/(mi+2)) of the ${area.n} nearest researched towns within ${area.max_mi} mi; matched-town score ${townScore ?? "n/a"}` : "n/a"}.${geo?.source === "city_centroid" ? " NOTE: the street address could not be geocoded; location = city centre." : ""}`
+    ? `Matched market: ${marketLabel(primary)} (${distance != null ? distance.toFixed(1) + " mi from site" : "name match"}); pop ${primary.population}, median HHI $${primary.median_household_income}. Office view: ${primary.office_score}/100 Tier ${primary.office_tier} (rank #${primary.rank_office} of ~4,400 shortlisted towns). Residential view: ${primary.score}/100 Tier ${primary.tier} (rank #${primary.rank_residential}). Market thesis: ${primary.thesis || "n/a"}.\nCategory means (${view} view): ${cats.map((c) => `${c.category}=${view === "office" ? c.mean_office : c.mean_res}`).join("; ")}.\nNotable criteria: ${cats.flatMap((c) => c.criteria.filter((k: any) => (view === "office" ? k.active_office : k.active_res)).slice(0, 4).map((k: any) => `${k.name}: ${k.value_text ?? (view === "office" ? k.value_office : k.value_res)}`)).join("; ")}.\nOther researched towns nearby: ${nearby.map((n) => `${marketLabel(n)} ${n.miles}mi (off ${n.office_score}/res ${n.score})`).join(", ") || "none within 25 mi"}.\nArea (submarket) score, ${view} view: ${area ? `${area.score}/100 Tier ${area.tier} — distance-weighted average (1/(mi+2)) of the ${area.n} nearest researched towns within ${area.max_mi} mi; matched-town score ${townScore ?? "n/a"}` : "n/a"}.${/city|name/.test(geo?.source || "") ? " NOTE: the street address could not be geocoded; location = city centre." : ""}`
     : `No researched market matched (address not geocodable or none of the ~4,400 shortlisted towns is nearby).`;
   const cityCtx = cityNote ? `\nIMPORTANT MARKET CAVEAT: ${cityNote}` : "";
   const dealCtx = `Deal facts: ${JSON.stringify(ex)}\nScoring view chosen: ${view}. Opportunity score (area/submarket score, distance-weighted over nearby researched towns): ${oppScore ?? "n/a"} (Tier ${oppTier ?? "n/a"}); matched-town score ${townScore ?? "n/a"}.`;
