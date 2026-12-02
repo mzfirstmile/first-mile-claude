@@ -19,13 +19,14 @@
 
   const VIEW = 'investorwaterfalls';
   let _inited = false;
-  let _tab = 'overview';           // overview | vehicles | investors | due
-  let _V = [], _I = [], _P = [], _L = [];
+  let _tab = 'overview';           // overview | vehicles | investors | due | appfolio
+  let _V = [], _I = [], _P = [], _L = [], _A = [];   // _A = AppFolio distribution batches
   let _cur = null;                 // vehicle open in detail
   let _sub = 'summary';            // summary | waterfall | investors | ledger | agreement
   let _exit = {};                  // vehicle id -> {proceeds, date}
   let _ledgerFilter = 'all';
   let _openInvestor = null;
+  const _openProps = new Set();    // expanded property rows in the monthly checklist
 
   const KIND = {
     equity_jv: { label: 'Equity JV', color: '#0ea5e9' },
@@ -73,6 +74,9 @@
   const fmtDate = (s) => (s ? new Date(String(s).slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '—');
   const pill = (txt, color, title) => `<span class="iw-pill" style="background:${color}" ${title ? `title="${esc(title)}"` : ''}>${esc(txt)}</span>`;
   const vById = (id) => _V.find((v) => v.id === id);
+  // Active (and prospective) first, then suspended, then realized — keeps the stored sort within each band.
+  const STATUS_RANK = { active: 0, prospective: 1, suspended: 2, realized: 3 };
+  const _ordered = (vs) => vs.map((v, i) => [v, i]).sort((a, b) => (STATUS_RANK[a[0].status] ?? 1) - (STATUS_RANK[b[0].status] ?? 1) || a[1] - b[1]).map((x) => x[0]);
   const iById = (id) => _I.find((i) => i.id === id);
 
   // Latest JPY/USD rate seen in the ledger (for converting accruals / JPY totals)
@@ -205,12 +209,14 @@
     return out;
   }
   async function _load() {
-    [_V, _I, _P, _L] = await Promise.all([
+    const _loaded = await Promise.all([
       fetchAll('iw_vehicles', '?select=*&order=sort.asc,name.asc'),
       fetchAll('iw_investors', '?select=*&order=name.asc'),
       fetchAll('iw_positions', '?select=*&order=wire_date.asc'),
       fetchAll('iw_ledger', '?select=*&order=period.asc'),
+      fetchAll('iw_appfolio_batches', '?select=*&order=batch_date.desc').catch(() => []),
     ]);
+    [_V, _I, _P, _L, _A] = _loaded;
   }
   async function _reload() { await _load(); _render(); }
 
@@ -249,6 +255,8 @@
       #iwRoot table.iw-t .ctr { text-align:center; }
       #iwRoot table.iw-t tr.row { cursor:pointer; }
       #iwRoot table.iw-t tr.row:hover td { background:#f0fdf4; }
+      #iwRoot table.iw-t tr.iw-prop td { background:#fafafa; }
+      #iwRoot table.iw-t tr.iw-child td { background:#fcfdfd; border-bottom-color:#f8fafc; }
       #iwRoot table.iw-t tr.tot td { font-weight:700; background:#f8fafc; }
       #iwRoot table.iw-t tr.muted td { color:#94a3b8; }
       #iwRoot table.iw-t tr.sched td { color:#64748b; font-style:italic; }
@@ -257,6 +265,10 @@
       #iwRoot .iw-pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700; color:#fff; white-space:nowrap; }
       #iwRoot .iw-section { margin:24px 0 8px; font-size:13px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.05em; display:flex; justify-content:space-between; align-items:center; gap:8px; }
       #iwRoot .iw-empty { text-align:center; color:#64748b; padding:32px 16px; background:#fff; border:1px dashed #e2e8f0; border-radius:12px; }
+      #iwRoot .iw-tc { background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
+      #iwRoot .iw-card .iw-tc { border:none; }
+      #iwRoot .iw-tc-row { display:grid; grid-template-columns:70px 1fr; gap:10px; padding:9px 14px; border-top:1px solid #f1f5f9; font-size:13px; line-height:1.45; }
+      #iwRoot .iw-tc-row:first-child { border-top:none; }
       #iwRoot .iw-note { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 14px; font-size:13px; color:#475569; margin-top:12px; }
       #iwRoot .iw-warn { background:#fffbeb; border:1px solid #fde68a; color:#92400e; border-radius:10px; padding:10px 14px; font-size:13px; margin-top:12px; }
       #iwRoot .cell { min-width:74px; }
@@ -301,6 +313,7 @@
     _V.forEach((v) => { delete v._s; });
     if (_cur) { _cur = vById(_cur.id) || null; if (_cur) return _renderDetail(); }
     const due = _dueList();
+    const afOpen = _afRecon().open;
     root.innerHTML = `
       <div class="iw-head">
         <div><h2>Investor Waterfalls</h2>
@@ -308,18 +321,22 @@
         <div class="iw-actions">
           <button class="iw-btn primary" onclick="iwRecordPayment()">+ Record payment</button>
           <button class="iw-btn" onclick="iwEditVehicle()">+ Add vehicle</button>
+          <button class="iw-btn" onclick="iwAfPick()">⬆ AppFolio batches CSV</button>
           <button class="iw-btn" onclick="iwExport()">⬇ Export Excel</button>
         </div>
       </div>
       <div class="iw-tabs" role="tablist">
-        ${[['overview', 'Monthly checklist'], ['vehicles', 'Vehicles'], ['investors', 'Investors'], ['due', 'Payments due']].map(([k, l]) =>
-          `<button class="iw-tab ${_tab === k ? 'active' : ''}" onclick="iwTab('${k}')">${l}${k === 'due' && due.filter((d) => d.state !== 'upcoming').length ? `<span class="n">${due.filter((d) => d.state !== 'upcoming').length}</span>` : ''}</button>`).join('')}
+        ${[['overview', 'Monthly checklist'], ['vehicles', 'Vehicles'], ['investors', 'Investors'], ['due', 'Payments due'], ['appfolio', 'AppFolio check'], ['terms', 'Terms check']].map(([k, l]) => {
+          const cnt = k === 'due' ? due.filter((d) => d.state !== 'upcoming').length : k === 'appfolio' ? afOpen : k === 'terms' ? _termsFlags() : 0;
+          return `<button class="iw-tab ${_tab === k ? 'active' : ''}" onclick="iwTab('${k}')">${l}${cnt ? `<span class="n">${cnt}</span>` : ''}</button>`; }).join('')}
       </div>
       <div id="iwBody"></div>`;
     const body = document.getElementById('iwBody');
     if (_tab === 'vehicles') body.innerHTML = _vehiclesHTML();
     else if (_tab === 'investors') body.innerHTML = _investorsHTML();
     else if (_tab === 'due') body.innerHTML = _dueHTML(due);
+    else if (_tab === 'appfolio') body.innerHTML = _afHTML();
+    else if (_tab === 'terms') body.innerHTML = _termsHTML();
     else body.innerHTML = _overviewHTML(due);
   }
 
@@ -335,22 +352,48 @@
     const owedUsd = live.reduce((a, v) => { const ac = stats(v).accrual; return a + (ac && ac.owed > 0 ? ac.owed / fxFor(v.currency) : 0); }, 0);
     const dueNow = due.filter((d) => d.state !== 'upcoming');
     const months = []; for (let i = 11; i >= 0; i--) months.push(addMonths(ym(today()), -i));
-    const rowsHTML = live.map((v) => {
-      const cells = months.map((m) => {
-        const rs = _L.filter((r) => r.vehicle_id === v.id && ym(r.period) === m);
-        const inv = rs.filter((r) => INV_TYPES.includes(r.entry_type) && r.status === 'actual').reduce((a, r) => a + Number(r.amount), 0);
-        const sch = rs.filter((r) => INV_TYPES.includes(r.entry_type) && r.status === 'scheduled').reduce((a, r) => a + Number(r.amount), 0);
-        const amf = rs.filter((r) => r.entry_type === 'amf_paid').reduce((a, r) => a + Number(r.amount), 0);
-        const d = due.find((x) => x.v.id === v.id && x.month === m);
-        let cls = '', main = '';
-        if (inv) { cls = 'paid'; main = money(inv, v.currency); }
-        else if (d && d.state === 'due') { cls = 'due'; main = 'due'; }
-        else if (d && d.state === 'missed') { cls = 'gap'; main = 'missed'; }
-        else if (sch) { main = `<span style="color:#94a3b8">${money(sch, v.currency)}</span>`; }
-        return `<td class="cell num ${cls}"><div class="p">${main || '<span style="color:#cbd5e1">·</span>'}</div>${amf ? `<div class="f">AMF ${money(amf, v.currency)}</div>` : ''}</td>`;
+    // One row per property; vehicles that share a property collapse under an expandable row.
+    const cellData = (v, m) => {
+      const rs = _L.filter((r) => r.vehicle_id === v.id && ym(r.period) === m);
+      const sum = (f) => rs.filter(f).reduce((a, r) => a + Number(r.amount), 0);
+      return { inv: sum((r) => INV_TYPES.includes(r.entry_type) && r.status === 'actual'), sch: sum((r) => INV_TYPES.includes(r.entry_type) && r.status === 'scheduled'),
+        amf: sum((r) => r.entry_type === 'amf_paid'), d: due.find((x) => x.v.id === v.id && x.month === m) };
+    };
+    const cellHTML = (c, cur) => {
+      let cls = '', main = '';
+      if (c.inv) { cls = 'paid'; main = money(c.inv, cur); }
+      else if (c.d && c.d.state === 'due') { cls = 'due'; main = 'due'; }
+      else if (c.d && c.d.state === 'missed') { cls = 'gap'; main = 'missed'; }
+      else if (c.sch) { main = `<span style="color:#94a3b8">${money(c.sch, cur)}</span>`; }
+      const flag = c.inv && c.flag ? ` <span title="${esc(c.flag)}" style="color:${c.flag.includes('missed') ? '#dc2626' : '#d97706'}">●</span>` : '';
+      return `<td class="cell num ${cls}"><div class="p">${main || '<span style="color:#cbd5e1">·</span>'}${flag}</div>${c.amf ? `<div class="f">AMF ${money(c.amf, cur)}</div>` : ''}</td>`;
+    };
+    const vehRow = (v, child) => `<tr class="row ${v.status !== 'active' ? 'muted' : ''} ${child ? 'iw-child' : ''}" onclick="iwOpen('${v.id}')"><td${child ? ' style="padding-left:30px"' : ''}><div class="iw-name">${esc(v.name)}</div><div class="iw-sub">${KIND[v.kind].label}${v.payment_frequency ? ' · ' + esc(v.payment_frequency) : ''}${v.status !== 'active' ? ' · ' + STATUS[v.status].label : ''}</div></td>${months.map((m) => cellHTML(cellData(v, m), v.currency)).join('')}</tr>`;
+    const rowsFor = (vs) => {
+      const groups = [];
+      for (const v of _ordered(vs)) {
+        const k = (v.property_name || '').trim() || v.id;
+        let g = groups.find((x) => x.k === k); if (!g) groups.push(g = { k, vs: [] }); g.vs.push(v);
+      }
+      return groups.map((g) => {
+        if (g.vs.length === 1) return vehRow(g.vs[0], false);
+        const curs = [...new Set(g.vs.map((v) => v.currency))]; const cur = curs.length === 1 ? curs[0] : 'USD';
+        const conv = (x, v) => (curs.length === 1 ? x : x / fxFor(v.currency));
+        const allInactive = g.vs.every((v) => v.status !== 'active');
+        const open = _openProps.has(g.k);
+        const cells = months.map((m) => {
+          const cs = g.vs.map((v) => [v, cellData(v, m)]);
+          const c = { inv: 0, sch: 0, amf: 0, d: null, flag: '' };
+          for (const [v, x] of cs) { c.inv += conv(x.inv, v); c.sch += conv(x.sch, v); c.amf += conv(x.amf, v); }
+          const gaps = cs.filter(([, x]) => !x.inv && x.d && x.d.state !== 'upcoming');
+          if (gaps.length) { c.d = gaps.find(([, x]) => x.d.state === 'missed') ? { state: 'missed' } : { state: 'due' }; c.flag = gaps.map(([v, x]) => `${v.name}: ${x.d.state}`).join(', '); }
+          return cellHTML(c, cur);
+        }).join('');
+        const kinds = [...new Set(g.vs.map((v) => KIND[v.kind].label))].join(' + ');
+        return `<tr class="row iw-prop ${allInactive ? 'muted' : ''}" onclick="iwToggleProp(${esc(JSON.stringify(g.k))})"><td><div class="iw-name"><span style="display:inline-block;width:14px;color:#64748b">${open ? '▾' : '▸'}</span>${esc(g.k)}</div><div class="iw-sub" style="padding-left:14px">${g.vs.length} vehicles · ${kinds}${curs.length > 1 ? ' · totals in USD' : ''}</div></td>${cells}</tr>`
+          + (open ? g.vs.map((v) => vehRow(v, true)).join('') : '');
       }).join('');
-      return `<tr class="row ${v.status !== 'active' ? 'muted' : ''}" onclick="iwOpen('${v.id}')"><td><div class="iw-name">${esc(v.name)}</div><div class="iw-sub">${KIND[v.kind].label}${v.payment_frequency ? ' · ' + esc(v.payment_frequency) : ''}${v.status !== 'active' ? ' · ' + STATUS[v.status].label : ''}</div></td>${cells}</tr>`;
-    }).join('');
+    };
     return `
       <div class="iw-kpis">
         <div class="iw-kpi"><div class="v">${active.length}</div><div class="l">Active vehicles</div><div class="s">${live.length - active.length} suspended / other</div></div>
@@ -362,7 +405,9 @@
         <div class="iw-kpi ${dueNow.length ? 'warn' : ''}"><div class="v">${dueNow.length}</div><div class="l">Payments due / missed</div></div>
       </div>
       <div class="iw-section"><span>Distribution &amp; AMF checklist — last 12 months</span><span style="font-weight:500;text-transform:none;letter-spacing:0;color:#64748b;font-size:12px">green = paid · amber = due this period · red = expected but not recorded · grey = scheduled</span></div>
-      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${monthLabel(m)}</th>`).join('')}</tr></thead><tbody>${rowsHTML}</tbody></table></div>
+      ${[['Equity JVs &amp; preferred funds', live.filter((v) => v.kind !== 'loan')], ['Investor loans', live.filter((v) => v.kind === 'loan')]].filter(([, vs]) => vs.length).map(([title, vs], i) => `
+      ${i ? `<div class="iw-section"><span>${title}</span></div>` : `<div style="margin:0 0 6px;font-size:13px;font-weight:600;color:#475569">${title}</div>`}
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${monthLabel(m)}</th>`).join('')}</tr></thead><tbody>${rowsFor(vs)}</tbody></table></div>`).join('')}
       <div class="iw-note">Amounts are in each vehicle's currency (¥ for the JPY pref funds). Each row reads from <code>iw_ledger</code>; the Excel checklist is no longer the source of truth once payments are recorded here.</div>`;
   }
 
@@ -424,7 +469,7 @@
   function _vehiclesHTML() {
     const groups = [['equity_jv', 'Equity JVs'], ['pref_equity', 'Preferred funds'], ['loan', 'Investor loans'], ['fund_model', 'Fund models']];
     return groups.map(([k, title]) => {
-      const vs = _V.filter((v) => v.kind === k); if (!vs.length) return '';
+      const vs = _ordered(_V.filter((v) => v.kind === k)); if (!vs.length) return '';
       return `<div class="iw-section"><span>${title}</span></div><div class="iw-scroll"><table class="iw-t"><thead><tr>
         <th>Vehicle</th><th>Status</th><th>Closed</th><th class="num">Capital</th><th>Terms</th><th class="num">Paid to investors</th><th class="num">12-mo yield</th><th class="num">${k === 'equity_jv' ? 'AMF unpaid' : 'Accrued unpaid'}</th><th>Last payment</th></tr></thead><tbody>
         ${vs.map((v) => { const s = stats(v); const lp = s.lastPaid;
@@ -519,6 +564,7 @@
     if (s.accrual) k.push(`<div class="iw-kpi ${s.accrual.owed > 1 ? 'warn' : ''}"><div class="v">${money(s.accrual.owed, c)}</div><div class="l">Interest accrued, unpaid</div><div class="s">to today · ${money(s.accrual.paid, c)} paid of ${money(s.accrual.accrued, c)}</div></div>`);
     if (v.kind === 'equity_jv' && (v.pref_tiers || [])[0] && Number(v.pref_tiers[0].hurdle) > 0) { const w = runWaterfall(v); k.push(`<div class="iw-kpi"><div class="v">${money(Math.max(0, (w.bal[0] || 0) - s.unreturned), c)}</div><div class="l">Pref accrued, unpaid</div><div class="s">tier 1 @ ${pct(w.tiers[0]?.h, 0)} IRR, to today</div></div>`); }
     return `<div class="iw-kpis">${k.join('')}</div>
+      ${v.kind === 'equity_jv' ? `<div class="iw-card" style="margin-top:16px"><h4>Terms check — payments vs the agreement</h4>${_termsCardHTML(_termsCheck(v))}</div>` : ''}
       ${_chartHTML(v)}
       <div class="iw-grid2" style="margin-top:16px">
         <div class="iw-card"><h4>Terms</h4><dl class="iw-dl">${_termRows(v).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
@@ -545,6 +591,125 @@
     if (v.agreement_ref) r.push(['Agreement', esc(v.agreement_ref)]);
     return r;
   }
+
+  // ── Terms check: do the payments tie to the JV agreement? ──
+  // Per equity JV: AMF vs the OA each month, pref coverage, promote guard, distribution cadence.
+  // Each check: { key, label, state: ok|warn|flag|info, text }.
+  const TC_ST = { ok: ['OK', '#059669'], info: ['Note', '#64748b'], warn: ['Watch', '#d97706'], flag: ['Check', '#dc2626'] };
+  function _termsCheck(v) {
+    const c = v.currency, out = [], oa = (v.agreement_terms || {}).oa;
+    const add = (key, label, state, text) => out.push({ key, label, state, text });
+    const noOa = !oa || /not in dropbox|missing/i.test(String(oa.Status || ''));
+    if (!v.equity || !(v.pref_tiers || []).length) {
+      add('terms', 'Agreement', 'info', (v.agreement_terms || {}).structure === 'tenant_in_common'
+        ? 'Tenant-in-common owners paid directly at the property — no JV waterfall or AMF to test.'
+        : 'No agreement terms on file — nothing to test payments against.');
+      return out;
+    }
+    if (noOa) add('terms', 'Agreement', 'warn', 'Operating agreement not on file — checks below use the checklist\'s terms (2% AMF, standard waterfall). Chase the executed copy.');
+    if (v.agreement_terms && v.agreement_terms.discrepancy) add('disc', 'Checklist vs OA', 'flag', esc(v.agreement_terms.discrepancy));
+    const rows = rowsFor(v);
+    const lastAct = rows.filter((r) => r.entry_type !== 'contribution').map((r) => ym(r.period)).sort().pop();
+    // a. AMF — monthly payment of the OA amount (quarterly-calculated fees paid monthly at ¼ ÷ 3 are fine)
+    const amfFixed = v.slug === 'fm-kemble-crown' ? 110000 / 12 : null;
+    const exp = amfFixed || (v.amf_pct ? Number(v.equity) * Number(v.amf_pct) / 12 : 0);
+    if (!exp) add('amf', 'Asset mgmt fee', 'ok', 'No AMF under the agreement — none recorded' + (rows.some((r) => r.entry_type === 'amf_paid') ? ' (but AMF rows exist — check)' : '') + '.');
+    else if (v.closing_date) {
+      const start = addMonths(ym(v.closing_date), 1), cur = ym(today());
+      const paidBy = {}; rows.filter((r) => r.entry_type === 'amf_paid').forEach((r) => { const m = ym(r.period); paidBy[m] = (paidBy[m] || 0) + Number(r.amount); });
+      let stop = paidBy[cur] ? cur : addMonths(cur, -1);
+      const suspended = v.status === 'suspended' && lastAct && lastAct < stop;
+      const susStop = stop;
+      if (suspended) stop = lastAct;
+      const months = []; for (let m = start; m <= stop; m = addMonths(m, 1)) months.push(m);
+      let exact = 0, short = 0, over = 0, none = 0, expT = 0, paidT = 0;
+      for (const m of months) { const p = paidBy[m] || 0; expT += exp; paidT += p; if (!p) none++; else if (Math.abs(p - exp) <= 1) exact++; else if (p < exp) short++; else over++; }
+      const varT = paidT - expT;
+      const basis = amfFixed ? 'fixed $110K/yr (§3.4(a))' : `${pct(v.amf_pct, 2)} × ${money(v.equity, c)}`;
+      if (!months.length) add('amf', 'Asset mgmt fee', 'info', `${full(exp, c)}/mo (${basis}) — first month not due yet (closed ${fmtDate(v.closing_date)}, paid in arrears).`);
+      else {
+        const tied = Math.abs(varT) <= Math.max(1, months.length);
+        const st = tied ? 'ok' : Math.abs(varT) <= exp * 0.05 ? 'warn' : 'flag';
+        const parts = [`${exact} exact`]; if (short) parts.push(`${short} short`); if (over) parts.push(`${over} over`); if (none) parts.push(`${none} not paid`);
+        add('amf', 'Asset mgmt fee', st, `Expected ${full(exp, c)}/mo (${basis}) for ${months.length} months ${monthLabel(start)}–${monthLabel(stop)}: ${parts.join(' · ')}. Paid ${money(paidT, c)} vs ${money(expT, c)} — ${Math.abs(varT) < 1 ? 'ties' : (varT < 0 ? 'under' : 'over') + ' by ' + money(Math.abs(varT), c)}${tied && (short || over || none) ? ' (timing differs month to month — catch-up payments — but the total ties)' : ''}.`);
+      }
+      if (suspended) {
+        let n = 0; for (let m = addMonths(stop, 1); m <= susStop; m = addMonths(m, 1)) n++;
+        if (n) add('amf_s', 'AMF while suspended', 'warn', `No payments since ${monthLabel(stop)}. Under the OA the AMF keeps accruing at ${full(exp, c)}/mo — ${n} months = ${money(n * exp, c)} — unless it was waived or deferred. Confirm which.`);
+      }
+    }
+    // b/c. Waterfall position
+    const w = runWaterfall(v), s = stats(v);
+    const t1 = w.tiers[0] || { h: 0, gp: 0 };
+    const lpPaid = rows.filter((r) => INV_TYPES.includes(r.entry_type)).reduce((a, r) => a + Number(r.amount), 0);
+    if (t1.h > 0) {
+      const unpaid = Math.max(0, (w.bal[0] || 0) - s.unreturned);
+      // recurring distributions over the last 12 completed months (capital events and return of capital excluded)
+      const lastM = addMonths(ym(today()), -1), fromM = addMonths(lastM, -11);
+      const rec = rows.filter((r) => r.entry_type === 'distribution' && ym(r.period) >= fromM && ym(r.period) <= lastM).reduce((a, r) => a + Number(r.amount), 0);
+      const capEv = rows.filter((r) => r.entry_type === 'capital_event' && ym(r.period) >= fromM).reduce((a, r) => a + Number(r.amount), 0);
+      const yld = s.unreturned > 0 ? rec / s.unreturned : 0;
+      const need = t1.h * s.unreturned / 12, have = rec / 12;
+      const st = !lpPaid ? 'info' : yld >= t1.h - 0.0005 ? 'ok' : unpaid > 1 ? 'warn' : 'info';
+      const tail = have >= need - 1 ? `Hurdle covered${unpaid > 1 ? `; ${money(unpaid, c)} of pref from earlier periods still unpaid` : ''}.`
+        : unpaid > 1 ? `Short ${full(need - have, c)}/mo of the hurdle; unpaid pref accrued ${money(unpaid, c)} — it rolls forward and is paid before any promote.`
+        : `Short ${full(need - have, c)}/mo this year, but earlier distributions above the hurdle cover it — no unpaid pref to date.`;
+      add('pref', 'Pref coverage', st, !lpPaid
+        ? `No distributions yet. ${pct(t1.h, 0)} pref accruing — ${money(unpaid, c)} to date.`
+        : `Recurring distributions ${monthLabel(fromM)}–${monthLabel(lastM)} paid ${pct(yld)} on ${money(s.unreturned, c)} unreturned capital vs the ${pct(t1.h, 0)} tier-1 hurdle${capEv ? ` (plus ${money(capEv, c)} capital event)` : ''}. ${tail}`);
+    } else {
+      const back = Math.min(s.capital, s.capital - (w.bal[0] || 0));
+      add('pref', 'Capital return', 'info', `No pref hurdle — ${money(back, c)} of ${money(s.capital, c)} capital back (${pct(s.capital ? back / s.capital : 0, 0)}); ${money(w.bal[0] || 0, c)} to go before the ${Math.round((1 - w.after) * 100)}/${Math.round(w.after * 100)} split.`);
+    }
+    // Promote guard
+    const firstGp = w.tiers.findIndex((t) => t.gp > 0);
+    const gpCleared = firstGp < 0 ? w.tiers.every((t, i) => (w.bal[i] || 0) < 1) : w.tiers.slice(0, firstGp).every((t, i) => (w.bal[i] || 0) < 1);
+    const upside = _A.filter((a) => !a.ignored && /upside/i.test(a.dist_types || '') && (v.appfolio_names || []).some((x) => x.toLowerCase() === String(a.investment).toLowerCase()));
+    const gpPct = firstGp < 0 ? w.after : w.tiers[firstGp].gp;
+    if (!gpCleared) {
+      const gate = w.tiers[firstGp < 0 ? w.tiers.length - 1 : Math.max(0, firstGp - 1)] || { h: 0 };
+      const msg = `LP hasn't cleared ${gate.h > 0 ? `the ${pct(gate.h, 0)} tier` : 'its capital'} — no ${Math.round(gpPct * 100)}% promote is due to First Mile yet.`;
+      if (upside.length) add('promote', 'Promote guard', 'flag', `${msg} AppFolio labels ${upside.length} batch${upside.length > 1 ? 'es' : ''} (${money(upside.reduce((a, x) => a + Number(x.amount), 0), c)}) “Upside” — confirm those are investor distributions, not GP promote.`);
+      else add('promote', 'Promote guard', 'ok', `${msg} None recorded.`);
+    } else add('promote', 'Promote guard', 'warn', `LP has cleared the hurdle — GP promote of ${money(w.gp, c)} is due on the cash to date under the OA. Confirm it's being paid and recorded.`);
+    // Crown: payments before capital is back are return of capital (§5.2)
+    if (v.slug === 'fm-kemble-crown') {
+      const dist = rows.filter((r) => r.entry_type === 'distribution').reduce((a, r) => a + Number(r.amount), 0);
+      if (dist && s.unreturned > 1) add('roc', 'Distribution type', 'flag', `§5.2 sends 100% to Balfin until its ${money(s.capital, c)} is returned, so the ${money(dist, c)} recorded as “distribution” is return of capital under the OA. Re-type those ledger rows (unreturned capital then reads ${money(s.capital - dist, c)}), and FMC's 10% starts only after.`);
+    }
+    // d. Distribution cadence vs the OA
+    const ft = String((oa && oa.Distributions) || '');
+    const every = /monthly/i.test(ft) ? 1 : /quarterly/i.test(ft) ? 3 : null;
+    if (every && v.status === 'active') {
+      const dm = [...new Set(rows.filter((r) => INV_TYPES.includes(r.entry_type)).map((r) => ym(r.period)))].sort();
+      if (!dm.length) { if (addMonths(ym(v.closing_date || today()), every) < ym(today())) add('cad', 'Distribution cadence', 'warn', `OA: “${esc(ft)}” — none recorded yet.`); }
+      else {
+        const from = addMonths(ym(today()), -12); let gap = 0, prev = dm.find((m) => m >= from) || dm[dm.length - 1];
+        for (const m of dm.filter((x) => x >= from)) { let g = 0; for (let x = prev; x < m; x = addMonths(x, 1)) g++; gap = Math.max(gap, g - 1); prev = m; }
+        let since = 0; for (let x = dm[dm.length - 1]; x < addMonths(ym(today()), -1); x = addMonths(x, 1)) since++;
+        const st = Math.max(gap, since) >= every ? 'warn' : 'ok';
+        add('cad', 'Distribution cadence', st, `OA: “${esc(ft)}”. Last 12 months: ${st === 'ok' ? 'no gaps' : `longest gap ${Math.max(gap, since)} month${Math.max(gap, since) > 1 ? 's' : ''}`} · last paid ${monthLabel(dm[dm.length - 1])}.`);
+      }
+    }
+    return out;
+  }
+  function _termsList() { return _ordered(_V.filter((v) => v.kind === 'equity_jv')).map((v) => ({ v, checks: _termsCheck(v) })); }
+  function _termsCardHTML(checks) {
+    return `<div class="iw-tc">${checks.map((k) => `<div class="iw-tc-row"><div>${pill(TC_ST[k.state][0], TC_ST[k.state][1])}</div><div><b>${k.label}</b> — ${k.text}</div></div>`).join('')}</div>`;
+  }
+  function _termsHTML() {
+    const L = _termsList();
+    const n = (st) => L.reduce((a, x) => a + x.checks.filter((k) => k.state === st).length, 0);
+    return `<div class="iw-kpis" style="margin-top:16px">
+        <div class="iw-kpi"><div class="v">${L.length}</div><div class="l">Equity JVs checked</div></div>
+        <div class="iw-kpi ${n('flag') ? 'warn' : ''}"><div class="v">${n('flag')}</div><div class="l">To check</div><div class="s">payments that don't match the OA</div></div>
+        <div class="iw-kpi"><div class="v">${n('warn')}</div><div class="l">To watch</div><div class="s">pref shortfalls, suspended AMF, missing OA</div></div>
+        <div class="iw-kpi"><div class="v">${n('ok')}</div><div class="l">Tie to the OA</div></div>
+      </div>
+      <div class="iw-note">Each JV's ledger is tested against its operating agreement: AMF each month vs the OA rate on committed capital, distributions vs the tier-1 pref, whether any promote can be due yet (and AppFolio rows labelled “Upside”), and distribution frequency. Pref shortfalls aren't defaults — unpaid pref accrues and is paid before any promote.</div>
+      ${L.map(({ v, checks }) => `<div class="iw-section"><span><a href="javascript:void 0" onclick="iwOpen('${v.id}')" style="color:inherit">${esc(v.name)}</a>${v.status !== 'active' ? ' · ' + esc(v.status) : ''}</span></div>${_termsCardHTML(checks)}`).join('')}`;
+  }
+  const _termsFlags = () => _termsList().reduce((a, x) => a + x.checks.filter((k) => k.state === 'flag').length, 0);
 
   function _chartHTML(v) {
     const months = []; for (let i = 23; i >= 0; i--) months.push(addMonths(ym(today()), -i));
@@ -657,6 +822,197 @@
       <tr class="tot"><td>Total cash flow</td><td class="num">${money(-eq)}</td>${tot.map((x) => `<td class="num">${money(x)}</td>`).join('')}</tr></tbody></table></div>
       <div class="iw-note">${esc(v.notes || '')} Projected IRR here assumes annual year-end flows; the workbook's figure may use different timing.</div>`;
   }
+
+  // ── AppFolio IM distribution batches: import + reconcile ──
+  // Export: app.appfolioim.com/1mprop → Distributions → Distribution Batches → CSV
+  // (Date, Effective Date, Investment, Period, Description, Source, Type, Amount).
+  // A batch total = investor distributions + FM's fee for that investment/month, so it is
+  // compared to the ledger's investor-facing rows (distribution / ROC / capital event) plus AMF.
+  const AF_DIST = ['distribution', 'return_of_capital', 'capital_event'];
+  const AF_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  function _csvParse(text) {   // RFC-4180: quoted fields may hold commas, quotes and newlines
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(f); f = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); f = ''; if (row.some((x) => x.trim() !== '')) rows.push(row); row = []; }
+      else f += c;
+    }
+    row.push(f); if (row.some((x) => x.trim() !== '')) rows.push(row);
+    return rows;
+  }
+  function _afDate(s) {   // 11/24/26 or 11/24/2026 → 2026-11-24
+    const m = String(s || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/); if (!m) return null;
+    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    return `${y}-${String(m[1]).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}`;
+  }
+  function _afPeriod(s, fallback) {   // "Nov 2026" → 2026-11-01
+    const m = String(s || '').trim().match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{4})$/);
+    if (m && AF_MON[m[1].toLowerCase()]) return `${m[2]}-${String(AF_MON[m[1].toLowerCase()]).padStart(2, '0')}-01`;
+    return fallback ? fallback.slice(0, 7) + '-01' : null;
+  }
+  function _afParse(text) {
+    const rows = _csvParse(text.replace(/^﻿/, ''));
+    if (!rows.length) throw new Error('The file is empty');
+    const h = rows[0].map((x) => x.trim().toLowerCase());
+    const col = (name) => h.indexOf(name);
+    const need = ['date', 'investment', 'amount'];
+    for (const k of need) if (col(k) < 0) throw new Error(`Not an AppFolio Distribution Batches export — no "${k}" column`);
+    return rows.slice(1).map((r) => {
+      const get = (k) => (col(k) >= 0 ? (r[col(k)] || '').trim() : '');
+      const batch_date = _afDate(get('date'));
+      const amount = Number(get('amount').replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1'));
+      if (!batch_date || !get('investment') || isNaN(amount)) return null;
+      return { batch_date, effective_date: _afDate(get('effective date')), investment: get('investment'), period: _afPeriod(get('period'), batch_date),
+        description: get('description'), source_type: get('source') || null, dist_types: get('type').split(/\s*\n\s*/).filter(Boolean).join(', ') || null, amount };
+    }).filter(Boolean);
+  }
+  const _afVehicle = (inv) => _V.find((v) => (v.appfolio_names || []).some((x) => x.toLowerCase() === String(inv).toLowerCase()));
+  const _afIgnored = (inv) => _A.some((a) => a.investment === inv && a.ignored);
+
+  // Group batches by vehicle + month and compare with the ledger.
+  function _afRecon() {
+    const groups = {}, unmapped = {};
+    for (const a of _A) {
+      if (a.ignored) continue;
+      const v = _afVehicle(a.investment);
+      if (!v) { (unmapped[a.investment] = unmapped[a.investment] || []).push(a); continue; }
+      const k = v.id + '|' + ym(a.period);
+      (groups[k] = groups[k] || { v, month: ym(a.period), batches: [] }).batches.push(a);
+    }
+    const rows = Object.values(groups).map((g) => {
+      const led = _L.filter((r) => r.vehicle_id === g.v.id && ym(r.period) === g.month && r.status === 'actual');
+      const dist = led.filter((r) => AF_DIST.includes(r.entry_type)).reduce((s, r) => s + Number(r.amount), 0);
+      const amf = led.filter((r) => r.entry_type === 'amf_paid').reduce((s, r) => s + Number(r.amount), 0);
+      const af = g.batches.reduce((s, a) => s + Number(a.amount), 0);
+      const tol = Math.max(1, af * 0.0005);
+      let state, diff;
+      if (!led.length || dist + amf === 0) { state = 'missing'; diff = af; }
+      else if (Math.abs(af - (dist + amf)) <= tol) { state = Math.abs(af - (dist + amf)) < 0.01 ? 'match' : 'close'; diff = af - (dist + amf); }
+      else if (amf && Math.abs(af - dist) <= tol) { state = 'match_dist'; diff = af - dist; }
+      else { state = 'diff'; diff = af - (dist + amf); }
+      const paidDate = g.batches.map((a) => a.batch_date).sort()[0];
+      const unpaidDates = led.filter((r) => !r.paid_date && (AF_DIST.includes(r.entry_type) || (r.entry_type === 'amf_paid' && state !== 'match_dist'))).length;
+      return { ...g, af, dist, amf, diff, state, paidDate, unpaidDates };
+    }).sort((a, b) => (a.month === b.month ? a.v.name.localeCompare(b.v.name) : a.month < b.month ? 1 : -1));
+    // Ledger months inside the imported date range with no AppFolio batch (mapped vehicles only)
+    const months = _A.map((a) => ym(a.period)).sort();
+    const notInAf = [];
+    if (months.length) {
+      const lo = months[0], hi = months[months.length - 1];
+      for (const v of _V.filter((x) => (x.appfolio_names || []).length)) {
+        const seen = new Set(rows.filter((r) => r.v.id === v.id).map((r) => r.month));
+        const mm = new Set(_L.filter((r) => r.vehicle_id === v.id && r.status === 'actual' && (AF_DIST.includes(r.entry_type) || r.entry_type === 'amf_paid') && ym(r.period) >= lo && ym(r.period) <= hi).map((r) => ym(r.period)));
+        for (const m of mm) if (!seen.has(m)) notInAf.push({ v, month: m, amount: _L.filter((r) => r.vehicle_id === v.id && ym(r.period) === m && r.status === 'actual' && (AF_DIST.includes(r.entry_type) || r.entry_type === 'amf_paid')).reduce((s, r) => s + Number(r.amount), 0) });
+      }
+    }
+    const open = rows.filter((r) => r.state === 'missing' || r.state === 'diff').length + Object.keys(unmapped).length;
+    return { rows, unmapped, notInAf, open };
+  }
+
+  function _afHTML() {
+    if (!_A.length) return `<div class="iw-empty" style="margin-top:18px">No AppFolio batches imported yet.<br><br>
+      In AppFolio Investment Manager open <b>Distributions → Distribution Batches</b>, export the list as CSV, then
+      <button class="iw-btn small" onclick="iwAfPick()">⬆ Upload the CSV</button></div>`;
+    const R = _afRecon();
+    const ST = { match: ['Matches', '#059669'], close: ['Matches (rounding)', '#10b981'], match_dist: ['Matches distributions', '#0ea5e9'], diff: ['Different', '#dc2626'], missing: ['Not in ledger', '#d97706'] };
+    const lastImp = _A.map((a) => a.imported_at).sort().pop();
+    const range = _A.map((a) => a.batch_date).sort();
+    const tot = R.rows.reduce((s, r) => s + r.af, 0) + Object.values(R.unmapped).flat().reduce((s, a) => s + Number(a.amount), 0);
+    const unpaid = R.rows.filter((r) => ['match', 'close', 'match_dist'].includes(r.state) && r.unpaidDates).length;
+    return `
+      <div class="iw-kpis">
+        <div class="iw-kpi"><div class="v">${_A.length}</div><div class="l">Batches imported</div><div class="s">${fmtDate(range[0])} – ${fmtDate(range[range.length - 1])}</div></div>
+        <div class="iw-kpi"><div class="v">${money(tot)}</div><div class="l">Paid through AppFolio</div><div class="s">excl. investments marked not tracked</div></div>
+        <div class="iw-kpi"><div class="v">${R.rows.filter((r) => ['match', 'close', 'match_dist'].includes(r.state)).length} / ${R.rows.length}</div><div class="l">Months that tie out</div></div>
+        <div class="iw-kpi ${R.open ? 'warn' : ''}"><div class="v">${R.open}</div><div class="l">Need a look</div><div class="s">differences, missing rows, unmapped investments</div></div>
+      </div>
+      <div class="iw-actions" style="margin-bottom:8px">
+        <button class="iw-btn primary" onclick="iwAfPick()">⬆ Upload newer CSV</button>
+        ${unpaid ? `<button class="iw-btn" onclick="iwAfApplyDates()">Set paid dates on ${unpaid} matched month${unpaid > 1 ? 's' : ''}</button>` : ''}
+        <span class="iw-sub">Last import ${fmtDate(lastImp)}. Re-uploading the same file skips batches already loaded.</span>
+      </div>
+      ${Object.keys(R.unmapped).length ? `<div class="iw-section"><span>AppFolio investments not linked to a vehicle</span></div>
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>AppFolio investment</th><th class="num">Batches</th><th class="num">Total</th><th>Months</th><th>Type</th><th></th></tr></thead><tbody>
+      ${Object.entries(R.unmapped).map(([inv, bs]) => `<tr><td class="iw-name">${esc(inv)}</td><td class="num">${bs.length}</td><td class="num">${full(bs.reduce((s, a) => s + Number(a.amount), 0))}</td>
+        <td class="iw-sub">${[...new Set(bs.map((a) => monthLabel(ym(a.period))))].join(', ')}</td><td class="iw-sub">${esc([...new Set(bs.map((a) => a.dist_types).filter(Boolean))].join(' · '))}</td>
+        <td class="num"><button class="iw-btn small" onclick="iwAfMap(${esc(JSON.stringify(inv))})">Link to vehicle…</button></td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+      <div class="iw-section"><span>Batches vs. ledger, by vehicle and month</span></div>
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th><th>Month</th><th>AppFolio batches</th><th class="num">AppFolio</th><th class="num">Ledger distr.</th><th class="num">Ledger AMF</th><th class="num">Difference</th><th>Status</th><th></th></tr></thead><tbody>
+      ${R.rows.map((r) => `<tr><td><a href="javascript:void 0" onclick="iwOpen('${r.v.id}')" class="iw-name">${esc(r.v.name)}</a></td><td>${monthLabel(r.month)}</td>
+        <td class="iw-sub">${r.batches.map((a) => `${fmtDate(a.batch_date)} · ${esc(a.description || '—')}${r.batches.length > 1 ? ' · ' + full(Number(a.amount)) : ''}`).join('<br>')}<div>${esc([...new Set(r.batches.map((a) => a.dist_types).filter(Boolean))].join(' · '))}</div></td>
+        <td class="num">${full(r.af)}</td><td class="num">${r.dist ? full(r.dist) : '—'}</td><td class="num">${r.amf ? full(r.amf) : '—'}</td>
+        <td class="num" style="${r.state === 'diff' ? 'color:#b91c1c;font-weight:700' : ''}">${r.state === 'missing' ? '—' : (Math.abs(r.diff) < 0.005 ? '0' : full(r.diff))}</td>
+        <td>${pill(ST[r.state][0], ST[r.state][1], r.state === 'match_dist' ? 'AppFolio total equals investor distributions only — the AMF in the ledger was paid outside AppFolio, or is wrong.' : '')}</td>
+        <td class="num">${r.state === 'missing' ? `<button class="iw-btn small" onclick="iwAfAddLedger('${r.v.id}','${r.month}')">Add to ledger</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+      ${R.notInAf.length ? `<div class="iw-section"><span>In the ledger but no AppFolio batch (same date range)</span></div>
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th><th>Month</th><th class="num">Ledger distr. + AMF</th></tr></thead><tbody>
+      ${R.notInAf.sort((a, b) => (a.month < b.month ? 1 : -1)).map((x) => `<tr><td><a href="javascript:void 0" onclick="iwOpen('${x.v.id}')" class="iw-name">${esc(x.v.name)}</a></td><td>${monthLabel(x.month)}</td><td class="num">${full(x.amount)}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+      <div class="iw-note">An AppFolio batch is the total that left the investment that month — investor distributions plus First Mile's fee. “Matches” compares it with the ledger's distributions + AMF for that vehicle and month. “Matches distributions” means it equals the investor distributions alone, so the AMF went out some other way. Ring's split is paid by First Mile, not AppFolio, so it is never part of the comparison. Use <b>Add to ledger</b> when AppFolio shows a payment the ledger doesn't have (it is recorded as an investor distribution, source AppFolio — edit the type afterwards if part of it was a fee).</div>`;
+  }
+
+  window.iwAfPick = function () {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,text/csv';
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      try {
+        const parsed = _afParse(await f.text());
+        if (!parsed.length) throw new Error('No batch rows found in the file');
+        const key = (a) => [a.batch_date, a.investment, a.description || '', Number(a.amount).toFixed(2)].join('|');
+        const have = new Set(_A.map(key));
+        const fresh = []; const seen = new Set();
+        for (const a of parsed) { const k = key(a); if (have.has(k) || seen.has(k)) continue; seen.add(k); fresh.push(a); }
+        const u = window.currentUser || {};
+        const ign = new Set(_A.filter((a) => a.ignored).map((a) => a.investment));
+        if (fresh.length) await window.supaWrite('iw_appfolio_batches', 'POST', fresh.map((a) => ({ ...a, ignored: ign.has(a.investment), import_file: f.name, imported_by: u.email || null })));
+        _tab = 'appfolio'; await _reload();
+        alert(fresh.length ? `Imported ${fresh.length} new batch${fresh.length > 1 ? 'es' : ''} (${parsed.length - fresh.length} already loaded).` : `All ${parsed.length} batches in this file were already loaded.`);
+      } catch (e) { alert('Import failed: ' + e.message); }
+    };
+    inp.click();
+  };
+
+  // Link an AppFolio investment name to a vehicle (or mark it as not tracked here).
+  window.iwAfMap = function (inv) {
+    const opts = _V.filter((v) => v.kind !== 'fund_model').map((v) => `<option value="${v.id}">${esc(v.name)}${(v.appfolio_names || []).length ? ' — already: ' + esc(v.appfolio_names.join(', ')) : ''}</option>`).join('');
+    _modal(`<h3>Link “${esc(inv)}”</h3>
+      <div class="fg"><label class="wide">Vehicle<select name="vid"><option value="">— pick a vehicle —</option>${opts}<option value="__ignore">Not tracked in this module (hide)</option></select></label></div>
+      <div class="hint">AppFolio batches under this investment name will be compared with that vehicle's ledger from now on, including future uploads.</div>
+      <div class="row-end"><button type="button" class="iw-btn" data-cancel>Cancel</button><button type="submit" class="iw-btn primary">Save</button></div>`, async (fd) => {
+      const vid = fd.get('vid'); if (!vid) throw new Error('Pick a vehicle');
+      if (vid === '__ignore') { await window.supaWrite('iw_appfolio_batches', 'PATCH', { ignored: true }, `?investment=eq.${encodeURIComponent(inv)}`); return; }
+      const v = vById(vid);
+      await window.supaWrite('iw_vehicles', 'PATCH', { appfolio_names: [...new Set([...(v.appfolio_names || []), inv])] }, `?id=eq.${vid}`);
+    });
+  };
+
+  // AppFolio shows a payment the ledger lacks → record it as an investor distribution.
+  window.iwAfAddLedger = async function (vid, month) {
+    const v = vById(vid); const bs = _A.filter((a) => !a.ignored && ym(a.period) === month && _afVehicle(a.investment)?.id === vid);
+    if (!bs.length) return;
+    const tot = bs.reduce((s, a) => s + Number(a.amount), 0);
+    if (!confirm(`Add ${full(tot)} to ${v.name} for ${monthLabel(month)} as an investor distribution (source: AppFolio)?\n\nAppFolio types: ${[...new Set(bs.map((a) => a.dist_types).filter(Boolean))].join(' · ') || '—'}`)) return;
+    const u = window.currentUser || {};
+    await window.supaWrite('iw_ledger', 'POST', bs.map((a) => ({ vehicle_id: vid, period: month + '-01', paid_date: a.batch_date, entry_type: 'distribution', amount: Number(a.amount), currency: 'USD', usd_amount: Number(a.amount), status: 'actual', source: 'appfolio', note: `AppFolio batch ${a.batch_date}: ${a.description || ''}${a.dist_types ? ' (' + a.dist_types + ')' : ''}`, created_by: u.email || null })));
+    await _reload();
+  };
+
+  // For months that tie out, stamp the ledger rows with the AppFolio batch date.
+  window.iwAfApplyDates = async function () {
+    const rows = _afRecon().rows.filter((r) => ['match', 'close', 'match_dist'].includes(r.state) && r.unpaidDates);
+    if (!rows.length) return;
+    if (!confirm(`Set the paid date on ${rows.length} vehicle-month${rows.length > 1 ? 's' : ''} from the AppFolio batch date? Only rows without a paid date are changed.`)) return;
+    for (const r of rows) {
+      const types = r.state === 'match_dist' ? AF_DIST : [...AF_DIST, 'amf_paid'];
+      await window.supaWrite('iw_ledger', 'PATCH', { paid_date: r.paidDate }, `?vehicle_id=eq.${r.v.id}&period=gte.${r.month}-01&period=lt.${addMonths(r.month, 1)}-01&status=eq.actual&paid_date=is.null&entry_type=in.(${types.join(',')})`);
+    }
+    await _reload();
+  };
 
   // ── modals ───────────────────────────────────────────────
   function _modal(html, onSubmit) {
@@ -817,6 +1173,7 @@
   window.iwTab = function (k) { _tab = k; _render(); };
   window.iwSub = function (k) { _sub = k; _renderDetail(); };
   window.iwLedgerFilter = function (k) { _ledgerFilter = k; _renderDetail(); };
+  window.iwToggleProp = function (k) { if (_openProps.has(k)) _openProps.delete(k); else _openProps.add(k); _render(); };
   window.iwToggleInvestor = function (id) { _openInvestor = _openInvestor === id ? null : id; _render(); };
   window.iwRunExit = function (id) { _exit[id] = { proceeds: document.getElementById('iwExitAmt').value, date: document.getElementById('iwExitDate').value || today() }; _renderDetail(); };
   window.iwOpen = function (id, fromHistory) {

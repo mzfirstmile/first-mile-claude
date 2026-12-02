@@ -67,6 +67,10 @@
       #dtRoot .dt-report { background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:22px 26px; margin-top:16px; }
       #dtRoot .dt-report h3 { margin-top:18px; }
       #dtRoot .dt-report table td, #dtRoot .dt-report table th { font-size:13.5px !important; }
+      #dtRoot .dt-src { display:flex; gap:24px; flex-wrap:wrap; background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:14px 18px; margin-top:16px; font-size:13.5px; }
+      #dtRoot .dt-src-col { flex:1 1 320px; min-width:0; overflow-wrap:anywhere; }
+      #dtRoot .dt-src-h { font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#64748b; margin-bottom:6px; }
+      #dtRoot a.dt-btn { text-decoration:none; display:inline-block; }
       #dtRoot details.dt-raw { margin-top:16px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:12px 18px; }
       #dtRoot details.dt-raw pre { white-space:pre-wrap; font-size:12.5px; color:#334155; max-height:360px; overflow:auto; }
       #dtRoot textarea.dt-notes { width:100%; min-height:80px; border:1px solid #e2e8f0; border-radius:8px; padding:10px; font:inherit; font-size:13.5px; margin-top:8px; }
@@ -200,6 +204,102 @@
     _renderDetail();
   }
 
+  // ── Original broker email + links to the deal ───────────
+  // The email that created the deal is in `emails` (source_email_id). Pull the deal links out of the
+  // blast (deal room / OM / CA / listing page) and the broker team's addresses; drop unsubscribe,
+  // social, vCard, tracking and our own links.
+  const OWN_DOMAINS = /(^|\.)(firstmilecap\.com|1mprop\.com|cacq\.com|crtl\.com)$/i;
+  const LINK_SKIP_TEXT = /unsubscribe|not interested|privacy|terms|term of use|preferences|update criteria|criteria|log ?in|sign ?in|vcard|forward|view (this )?(email )?(online|in (your )?browser)|online version|view online|^online$|^here$|ethic|facebook|linkedin|twitter|instagram|youtube|^x$/i;
+  const LINK_SKIP_URL = /unsubscribe|privacy|terms-of-use|log-view|campaign-engagement|\/login\/|facebook\.com|linkedin\.com|twitter\.com|x\.com\/|instagram\.com|youtube\.com|\/rv\/|exclaimer\.net|ethics|safelinks\.protection\.outlook\.com\/?$/i;
+  const LINK_GOOD_TEXT = /deal ?room|offering|memorandum|\bom\b|confidential|\bca\b|executive summary|investment summary|view deal|view (the )?(property|listing|offering)|landing page|materials|due diligence|\bdd\b|data ?room|teaser|flyer|brochure|access|register|learn more|property website|click here|download/i;
+  const LINK_GOOD_URL = /\/buyer\/(agreement|vdr|slp|brochure)|rcm1\.com\/buyer|altrio\.com\/exchange\/opportunities|reverecre\.com|crexi\.com|loopnet\.com|buildout\.com|docsend\.com|ten-x\.com|dealroom|virtual-?data|datasite|intralinks|sharefile|dropbox\.com\/s|box\.com\/s|\/handler\/modern|investor\.jll\.com\/e\/er|jll\.com\/.*(listing|property)|cbre\.com\/.*(listing|propert|deal)|nmrk\.com\/.*(listing|propert)|marcusmillichap\.com\/propert|collect\/click\.aspx/i;
+  function _unwrap(href) {
+    try {
+      const u = new URL(href);
+      if (/safelinks\.protection\.outlook\.com$/i.test(u.hostname) && u.searchParams.get('url')) return u.searchParams.get('url');
+      if (/exclaimer\.net$/i.test(u.hostname) && u.searchParams.get('url')) return u.searchParams.get('url');
+    } catch (e) { /* not a URL */ }
+    return href;
+  }
+  function _hostOf(href) { try { return new URL(href).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+  function _dealLinks(html, text) {
+    const out = new Map(); const emails = new Map();
+    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    const anchors = [...doc.querySelectorAll('a[href]')].map((a) => ({ href: _unwrap(a.getAttribute('href') || '').trim(), text: (a.textContent || '').replace(/\s+/g, ' ').trim() }));
+    // plain-text bodies / manual submissions: bare URLs
+    for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) anchors.push({ href: _unwrap(m[0].replace(/[.,;]+$/, '')), text: '' });
+    for (const { href, text: t } of anchors) {
+      if (/^mailto:/i.test(href)) {
+        const addr = decodeURIComponent(href.slice(7).split('?')[0]).trim().toLowerCase();
+        const dom = addr.split('@')[1] || '';
+        if (addr.includes('@') && !OWN_DOMAINS.test(dom) && !/unsubscribe|noreply|no-reply|aiassistant/.test(addr) && !emails.has(addr)) emails.set(addr, /@/.test(t) ? '' : t);
+        continue;
+      }
+      if (!/^https?:/i.test(href)) continue;
+      const host = _hostOf(href);
+      if (!host || OWN_DOMAINS.test(host) || LINK_SKIP_URL.test(href) || (t && LINK_SKIP_TEXT.test(t))) continue;
+      const goodT = t && LINK_GOOD_TEXT.test(t), goodU = LINK_GOOD_URL.test(href);
+      // tracking-redirect hosts (collect/click.aspx, JLL /e/er) only count when the anchor text says what it is
+      if (/collect\/click\.aspx|investor\.jll\.com\/e\/er/i.test(href) && !goodT) continue;
+      if (!goodT && !goodU) continue;
+      const score = (goodT ? 2 : 0) + (goodU ? 1 : 0) + (/offering|memorandum|\bom\b|deal ?room|confidential|\bca\b|view deal|data ?room|\bdd\b/i.test(t) ? 2 : 0);
+      const label = t && !/^(click here|here|learn more)$/i.test(t) && t.length <= 60 && !/^https?:|^www\./i.test(t) ? t : (t && /click here|learn more/i.test(t) ? `${t} (${host})` : _linkLabel(href, host));
+      const prev = out.get(href);
+      if (!prev || prev.score < score) out.set(href, { href, label, host, score });
+    }
+    // same label on several tracked URLs → keep the first
+    const seen = new Set(); const links = [];
+    for (const l of [...out.values()].sort((a, b) => b.score - a.score)) { const k = l.label.toLowerCase(); if (seen.has(k)) continue; seen.add(k); links.push(l); }
+    return { links: links.slice(0, 6), emails: [...emails.entries()].map(([addr, name]) => ({ addr, name })) };
+  }
+  function _linkLabel(href, host) {
+    if (/\/buyer\/agreement/i.test(href)) return 'Confidentiality agreement / OM';
+    if (/\/buyer\/vdr/i.test(href)) return 'Deal room (data room)';
+    if (/\/buyer\/slp/i.test(href)) return 'Property page';
+    if (/\/handler\/modern/i.test(href)) return 'Property website';
+    if (/\/buyer\/brochure/i.test(href)) return 'Brochure';
+    if (/altrio/i.test(host)) return 'View deal (Altrio)';
+    if (/reverecre/i.test(host)) return 'Deal room (Revere)';
+    if (/crexi|loopnet/i.test(host)) return 'Listing (' + host + ')';
+    return 'Deal link (' + host + ')';
+  }
+  async function _loadSource(d) {
+    const box = document.getElementById('dtSource'); if (!box) return;
+    let em = null;
+    if (d.source_email_id) {
+      try { em = (await window.supaFetch('emails', `?select=id,from_address,from_name,subject,received_at,body_html,body_text&id=eq.${encodeURIComponent(d.source_email_id)}&limit=1`))[0] || null; }
+      catch (e) { /* fall through to raw text */ }
+    }
+    if (!_current || _current.id !== d.id) return;
+    const { links, emails } = _dealLinks(em ? em.body_html : '', (em ? em.body_text : '') + '\n' + (d.raw_text || ''));
+    const primary = d.broker_email && d.broker_email.includes('@') && !/unknown/i.test(d.broker_email) ? d.broker_email.toLowerCase() : null;
+    const team = emails.filter((e) => e.addr !== primary);
+    const subj = d.broker_subject || (d.email_subject || '').replace(/^\s*((fw|fwd|re)\s*:\s*)+/i, '');
+    const mail = (addr, name) => `<a href="mailto:${esc(addr)}?subject=${encodeURIComponent('Re: ' + subj)}" style="color:#0369a1">${esc(name ? `${name} <${addr}>` : addr)}</a>`;
+    box.innerHTML = `
+      <div class="dt-src">
+        <div class="dt-src-col">
+          <div class="dt-src-h">Broker</div>
+          ${primary ? `<div><b>${esc(d.broker_name || '')}</b> ${mail(primary)}</div>` : d.broker_name ? `<div><b>${esc(d.broker_name)}</b> <span class="dt-meta">— no email on file</span></div>` : '<div class="dt-meta">No broker identified</div>'}
+          ${team.length ? `<div class="dt-meta" style="margin-top:6px">Also on the blast: ${team.slice(0, 10).map((e) => mail(e.addr, e.name)).join(', ')}${team.length > 10 ? ` +${team.length - 10} more` : ''}</div>` : ''}
+        </div>
+        <div class="dt-src-col">
+          <div class="dt-src-h">Get to the deal</div>
+          ${links.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${links.map((l) => `<a class="dt-btn" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer" title="${esc(l.href)}">${esc(l.label)} ↗</a>`).join('')}</div>`
+            : `<div class="dt-meta">No deal-room or listing link in the email${em ? '' : ' (original email not found)'}${primary ? ' — ask the broker for the OM / CA.' : '.'}</div>`}
+        </div>
+      </div>
+      ${em ? `<details class="dt-raw" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Original broker email <span class="dt-meta" style="font-weight:400">· ${esc(em.from_name || em.from_address || '')} · ${fmtDate(em.received_at)} · ${esc(em.subject || '')}</span></summary>
+        <iframe id="dtSrcFrame" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" style="width:100%;height:640px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;margin-top:8px"></iframe>
+      </details>` : ''}`;
+    if (em) {
+      const f = document.getElementById('dtSrcFrame');
+      const body = em.body_html || `<pre style="white-space:pre-wrap;font:13px/1.5 -apple-system,sans-serif">${esc(em.body_text || '')}</pre>`;
+      // sandbox: no scripts, links open in a new tab
+      f.srcdoc = `<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{margin:12px;font-family:-apple-system,Segoe UI,sans-serif;}img{max-width:100%;height:auto}</style>${body}`;
+    }
+  }
+
   function _renderDetail() {
     const d = _current, root = _root(); if (!d || !root) return;
     const a = d.assessment || {};
@@ -226,6 +326,7 @@
           <button class="dt-btn" onclick="dtDelete('${d.id}')" style="color:#b91c1c">Delete</button>
         </div>
       </div>
+      <div id="dtSource"><div class="dt-src"><div class="dt-meta">Loading broker email…</div></div></div>
       <div class="dt-report">${d.report_html || `<p style="color:#64748b">No report generated yet.${a.summary ? ' ' + esc(a.summary) : ''}</p>`}</div>
       <details class="dt-raw"><summary style="cursor:pointer;font-weight:600">Notes</summary>
         <textarea class="dt-notes" placeholder="Internal notes (saved on blur)…" onblur="dtSaveNotes('${d.id}', this.value)">${esc(d.notes || '')}</textarea>
@@ -238,6 +339,7 @@
       <details class="dt-raw"><summary style="cursor:pointer;font-weight:600">Original submission</summary><pre>${esc(d.raw_text || '(none)')}</pre></details>
       <details class="dt-raw"><summary style="cursor:pointer;font-weight:600">Extracted facts (JSON)</summary><pre>${esc(JSON.stringify(d.extracted || {}, null, 2))}</pre></details>
     `;
+    _loadSource(d);
   }
 
   function _backToList(fromHistory) {
