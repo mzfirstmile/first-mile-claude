@@ -58,6 +58,7 @@
   const ym = (d) => String(d || '').slice(0, 7);
   const toDate = (s) => new Date(String(s).slice(0, 10) + 'T00:00:00Z');
   const days = (a, b) => (toDate(b) - toDate(a)) / 86400000;
+  const addDay = (d) => new Date(toDate(d).getTime() + 86400000).toISOString().slice(0, 10);
   const addMonths = (ymStr, n) => { const [y, m] = ymStr.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const monthLabel = (ymStr) => { const [y, m] = ymStr.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }) + " '" + String(y).slice(2); };
   function money(n, cur = 'USD', compact = true) {
@@ -142,6 +143,26 @@
   }
 
   // Interest accrual for loans + pref funds: per position, principal × rate × days / basis, less interest paid.
+  // Contractual interest for a loan / pref fund between two dates (from exclusive, to inclusive),
+  // per position at its own rate, split at principal paydowns, stopping at the position's exit date.
+  function interestBetween(v, fromD, toD) {
+    const basis = (v.day_count || '').includes('360') ? 360 : 365;
+    let amt = 0; const parts = [];
+    for (const p of _P.filter((x) => x.vehicle_id === v.id && x.wire_date)) {
+      const rate = Number(p.rate || v.interest_rate || 0);
+      const start = p.wire_date > fromD ? p.wire_date : fromD;
+      const end = p.exit_date && p.exit_date < toD ? p.exit_date : toD;
+      if (!(end > start)) continue;
+      let bal = Number(p.commitment), from = start;
+      const pays = _L.filter((r) => r.vehicle_id === v.id && r.investor_id === p.investor_id && r.entry_type === 'principal_paydown' && r.status === 'actual').sort((a, b) => (a.period < b.period ? -1 : 1));
+      for (const pd of pays) { if (pd.period <= from) { bal -= Number(pd.amount); continue; } if (pd.period < end) { amt += bal * rate * days(from, pd.period) / basis; from = pd.period; bal -= Number(pd.amount); } }
+      if (bal > 0) amt += bal * rate * days(from, end) / basis;
+      parts.push({ bal: Number(p.commitment), rate, d: days(start, end), basis });
+    }
+    return { amt, parts };
+  }
+  const monthEnd = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
+
   function interestAccrual(v) {
     if (!['loan', 'pref_equity'].includes(v.kind) || !v.interest_rate) return null;
     const basis = (v.day_count || '').includes('360') ? 360 : 365;
@@ -362,8 +383,8 @@
     const cellHTML = (c, cur) => {
       let cls = '', main = '';
       if (c.inv) { cls = 'paid'; main = money(c.inv, cur); }
-      else if (c.d && c.d.state === 'due') { cls = 'due'; main = 'due'; }
-      else if (c.d && c.d.state === 'missed') { cls = 'gap'; main = 'missed'; }
+      else if (c.d && c.d.state === 'due') { cls = 'due'; main = c.d.amount ? `due ${money(c.d.amount, cur)}` : 'due'; }
+      else if (c.d && c.d.state === 'missed') { cls = 'gap'; main = c.d.amount ? `missed ${money(c.d.amount, cur)}` : 'missed'; }
       else if (c.sch) { main = `<span style="color:#94a3b8">${money(c.sch, cur)}</span>`; }
       const flag = c.inv && c.flag ? ` <span title="${esc(c.flag)}" style="color:${c.flag.includes('missed') ? '#dc2626' : '#d97706'}">●</span>` : '';
       return `<td class="cell num ${cls}"><div class="p">${main || '<span style="color:#cbd5e1">·</span>'}${flag}</div>${c.amf ? `<div class="f">AMF ${money(c.amf, cur)}</div>` : ''}</td>`;
@@ -386,7 +407,7 @@
           const c = { inv: 0, sch: 0, amf: 0, d: null, flag: '' };
           for (const [v, x] of cs) { c.inv += conv(x.inv, v); c.sch += conv(x.sch, v); c.amf += conv(x.amf, v); }
           const gaps = cs.filter(([, x]) => !x.inv && x.d && x.d.state !== 'upcoming');
-          if (gaps.length) { c.d = gaps.find(([, x]) => x.d.state === 'missed') ? { state: 'missed' } : { state: 'due' }; c.flag = gaps.map(([v, x]) => `${v.name}: ${x.d.state}`).join(', '); }
+          if (gaps.length) { c.d = { state: gaps.find(([, x]) => x.d.state === 'missed') ? 'missed' : 'due', amount: gaps.reduce((a, [v, x]) => a + conv(x.d.amount || 0, v), 0) }; c.flag = gaps.map(([v, x]) => `${v.name}: ${x.d.state}`).join(', '); }
           return cellHTML(c, cur);
         }).join('');
         const kinds = [...new Set(g.vs.map((v) => KIND[v.kind].label))].join(' + ');
@@ -415,7 +436,8 @@
   function _dueList() {
     const out = []; const cur = ym(today()); const dom = Number(today().slice(8, 10));
     for (const v of _V) {
-      if (v.status !== 'active' || v.kind === 'fund_model') continue;
+      if (v.kind === 'fund_model') continue;
+      if (v.status !== 'active' && !_L.some((r) => r.vehicle_id === v.id && r.status === 'scheduled' && INV_TYPES.includes(r.entry_type) && ym(r.period) >= addMonths(ym(today()), -3))) continue;
       const step = v.payment_frequency === 'quarterly' ? 3 : 1;
       const paidMonths = new Set(_L.filter((r) => r.vehicle_id === v.id && r.status === 'actual' && INV_TYPES.includes(r.entry_type) && r.entry_type !== 'principal_paydown').map((r) => ym(r.period)));
       const sched = _L.filter((r) => r.vehicle_id === v.id && r.status === 'scheduled' && INV_TYPES.includes(r.entry_type));
@@ -423,13 +445,28 @@
       const lastPaid = [...paidMonths].sort().pop();
       const lastAmt = lastPaid ? _L.filter((r) => r.vehicle_id === v.id && ym(r.period) === lastPaid && INV_TYPES.includes(r.entry_type) && r.status === 'actual' && r.entry_type !== 'principal_paydown').reduce((a, r) => a + Number(r.amount), 0) : 0;
       // walk forward from the last paid period to the current one
-      if (lastPaid && step === 1) {
+      if (lastPaid && step === 1 && v.kind !== 'loan') {
         for (let m = addMonths(lastPaid, 1); m <= cur; m = addMonths(m, 1)) {
           const isCur = m === cur;
           out.push({ v, month: m, state: isCur ? 'due' : 'missed', amount: lastAmt, note: isCur ? (v.payment_day ? `usually paid on the ${v.payment_day}${v.payment_day > dom ? '' : ' — check'}` : 'not yet recorded') : 'no payment recorded' });
         }
       }
-      if (lastPaid && step === 3) {
+      if (v.kind === 'loan' && v.interest_rate) {
+        // Each quarter's interest per the loan terms: principal × rate × days / basis, from the end of the
+        // last paid quarter (or funding) through each quarter end up to the current quarter.
+        const paidRows = _L.filter((r) => r.vehicle_id === v.id && r.entry_type === 'interest_paid' && r.status === 'actual');
+        let from = paidRows.length ? monthEnd(paidRows.map((r) => ym(r.period)).sort().pop()) : _P.filter((p) => p.vehicle_id === v.id && p.wire_date).map((p) => p.wire_date).sort()[0];
+        const qOf = (m) => { const q = Math.ceil(Number(m.slice(5)) / 3) * 3; return `${m.slice(0, 4)}-${String(q).padStart(2, '0')}`; };
+        const curQ = qOf(cur);
+        for (let q = qOf(addMonths(ym(from), from === monthEnd(ym(from)) ? 1 : 0)); from && q <= curQ; q = addMonths(q, 3)) {
+          const to = monthEnd(q);
+          if (sched.some((r) => ym(r.period) === q)) { from = to; continue; }
+          const it = interestBetween(v, from, to);
+          if (it.amt > 0.5) out.push({ v, month: q, state: q < cur ? 'missed' : (q === cur ? 'due' : 'upcoming'), amount: it.amt,
+            note: `interest per terms ${fmtDate(addDay(from))} – ${fmtDate(to)}: ` + it.parts.map((x) => `${money(x.bal, v.currency)} × ${pct(x.rate, 2)} × ${Math.round(x.d)}/${x.basis}`).join(' + ') });
+          from = to;
+        }
+      } else if (lastPaid && step === 3) {
         const next = addMonths(lastPaid, 3);
         if (next < cur) out.push({ v, month: next, state: 'missed', amount: lastAmt, note: 'quarter-end payment not recorded' });
         else if (next === cur) out.push({ v, month: next, state: 'due', amount: lastAmt, note: 'quarter-end payment due' });
@@ -440,10 +477,10 @@
       sched.filter((r) => ym(r.period) <= horizon).forEach((r) => { (byMonth[ym(r.period)] = byMonth[ym(r.period)] || []).push(r); });
       for (const [m, rs] of Object.entries(byMonth)) {
         if (out.some((o) => o.v.id === v.id && o.month === m)) continue;
-        out.push({ v, month: m, state: m < cur ? 'missed' : (m === cur ? 'due' : 'upcoming'), amount: rs.reduce((a, r) => a + Number(r.amount), 0), note: 'scheduled per payment schedule', scheduled: rs });
+        out.push({ v, month: m, state: m < cur ? 'missed' : (m === cur ? 'due' : 'upcoming'), amount: rs.reduce((a, r) => a + Number(r.amount), 0), note: rs.length === 1 && rs[0].note ? rs[0].note : 'scheduled per payment schedule', scheduled: rs });
       }
       // loans / pref funds: quarter-end interest coming up
-      if ((v.kind === 'loan') && v.payment_frequency === 'quarterly' && !out.some((o) => o.v.id === v.id)) {
+      if (false && (v.kind === 'loan') && v.payment_frequency === 'quarterly' && !out.some((o) => o.v.id === v.id)) {
         const ac = stats(v).accrual;
         const q = Math.floor((Number(cur.slice(5)) - 1) / 3) * 3 + 3;
         const qEnd = `${cur.slice(0, 4)}-${String(q).padStart(2, '0')}`;
@@ -912,6 +949,30 @@
     return { rows, unmapped, notInAf, open };
   }
 
+  // Property-level roll-ups: AppFolio pays a property's top-line distribution, part of it to an
+  // intermediate FM entity that pays the internal JVs, the rest to tenant-in-common owners (+ FMC's AMF on them).
+  // Those top-line / intermediate investments are marked "not tracked" so they aren't counted twice; this ties them out.
+  const AF_ROLLUPS = [{ property: '340 Mt Kemble', top: '340 Mt Kemble', mid: 'FM 340 Kemble LLC', tic: '340-mk-tic' }];
+  function _afRollups() {
+    const sumOf = (pred) => _A.filter(pred).reduce((s, a) => s + Number(a.amount), 0);
+    const eqi = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    return AF_ROLLUPS.map((cfg) => {
+      const tic = _V.find((v) => v.slug === cfg.tic);
+      const jvs = _V.filter((v) => v.property_name === cfg.property && v.kind === 'equity_jv' && v.slug !== cfg.tic && (v.appfolio_names || []).length);
+      const inVeh = (a, vs) => vs.some((v) => (v.appfolio_names || []).some((x) => eqi(x, a.investment)));
+      const months = [...new Set(_A.filter((a) => eqi(a.investment, cfg.top) || eqi(a.investment, cfg.mid) || inVeh(a, jvs) || (tic && inVeh(a, [tic]))).map((a) => ym(a.period)))].sort().reverse();
+      const rows = months.map((m) => {
+        const inM = (a) => ym(a.period) === m;
+        const top = sumOf((a) => inM(a) && eqi(a.investment, cfg.top));
+        const mid = sumOf((a) => inM(a) && eqi(a.investment, cfg.mid));
+        const jv = sumOf((a) => inM(a) && !a.ignored && inVeh(a, jvs));
+        const ticAf = tic ? sumOf((a) => inM(a) && !a.ignored && inVeh(a, [tic])) : 0;
+        return { m, top, mid, ticSide: top - mid, ticAf, ticOther: top - mid - ticAf, jv, midGap: mid - jv };
+      });
+      return { cfg, jvs, tic, rows };
+    }).filter((r) => r.rows.length);
+  }
+
   function _afHTML() {
     if (!_A.length) return `<div class="iw-empty" style="margin-top:18px">No AppFolio batches imported yet.<br><br>
       In AppFolio Investment Manager open <b>Distributions → Distribution Batches</b>, export the list as CSV, then
@@ -940,6 +1001,13 @@
         <td class="iw-sub">${[...new Set(bs.map((a) => monthLabel(ym(a.period))))].join(', ')}</td><td class="iw-sub">${esc([...new Set(bs.map((a) => a.dist_types).filter(Boolean))].join(' · '))}</td>
         <td class="num"><button class="iw-btn small" onclick="iwAfMap(${esc(JSON.stringify(inv))})">Link to vehicle…</button></td></tr>`).join('')}
       </tbody></table></div>` : ''}
+      ${_afRollups().map((g) => `<div class="iw-section"><span>${esc(g.cfg.property)} — top-line distribution tie-out</span></div>
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Month</th><th class="num">${esc(g.cfg.top)} (top line)</th><th class="num">→ ${esc(g.cfg.mid)}</th><th class="num">→ TIC side</th><th class="num">TIC paid in AppFolio</th><th class="num">Other TICs + FMC AMF</th><th class="num">${g.jvs.length} internal JVs paid</th><th class="num">${esc(g.cfg.mid)} − JVs</th></tr></thead><tbody>
+      ${g.rows.map((r) => `<tr><td>${monthLabel(r.m)}</td><td class="num">${r.top ? full(r.top) : '—'}</td><td class="num">${r.mid ? full(r.mid) : (r.top ? '<span class="iw-sub" title="No batch for this entity in the period — check AppFolio">not in AppFolio</span>' : '—')}</td>
+        <td class="num">${r.top && r.mid ? full(r.ticSide) : '—'}</td><td class="num">${r.ticAf ? full(r.ticAf) : '—'}</td><td class="num">${r.top && r.mid ? full(r.ticOther) : '—'}</td>
+        <td class="num">${r.jv ? full(r.jv) : '—'}</td><td class="num" style="${r.mid && Math.abs(r.midGap) > 1 ? 'color:#b45309;font-weight:600' : ''}">${r.mid ? full(r.midGap) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="iw-note">${esc(g.cfg.top)} is the property's whole monthly distribution in AppFolio. ${esc(g.cfg.mid)} receives its share and pays it out across the ${g.jvs.length} internal JVs (${g.jvs.map((v) => esc(v.name)).join(', ')}); the rest goes to the tenant-in-common owners plus First Mile's asset management fee on the TIC entities (ICS Junction is exempt from the fee). Both top-line rows are marked “not tracked” in the reconciliation below so nothing is counted twice. A month with a top-line batch but no ${esc(g.cfg.mid)} batch (or vice versa) usually means the payment was booked in the next or previous period.</div>`).join('')}
       <div class="iw-section"><span>Batches vs. ledger, by vehicle and month</span></div>
       <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th><th>Month</th><th>AppFolio batches</th><th class="num">AppFolio</th><th class="num">Ledger distr.</th><th class="num">Ledger AMF</th><th class="num">Difference</th><th>Status</th><th></th></tr></thead><tbody>
       ${R.rows.map((r) => `<tr><td><a href="javascript:void 0" onclick="iwOpen('${r.v.id}')" class="iw-name">${esc(r.v.name)}</a></td><td>${monthLabel(r.month)}</td>
