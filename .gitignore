@@ -9,3 +9,7 @@ data/2026 Budget/
 data/prospective_scan.json
 --commit
 .~lock.*
+
+# Investor data — never publish (Pages deploys the whole repo)
+migration/seed-investor-waterfalls.sql
+scripts/seed_investor_waterfalls.py

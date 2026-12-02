@@ -1188,6 +1188,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       <span>Violation Tracker</span>
     </a>
+    <a class="sidebar-item" data-view="investorwaterfalls">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="8" width="3" height="10"/><rect x="17" y="4" width="3" height="14"/></svg>
+      <span>Investor Waterfalls</span>
+    </a>
     <a class="sidebar-item" data-view="rasheq">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
       <span>General First Mile</span>
@@ -1328,6 +1332,19 @@
         </div>
         <h3>Violation Tracker</h3>
         <p>Daily check of NYC DOB, ECB, OATH and FDNY records for open violations on our properties, with a health rating per building.</p>
+        <div class="module-card-status live"><span class="dot"></span> Live</div>
+      </div>
+
+      <!-- Investor Waterfalls (Executive + Accounting only) -->
+      <div class="module-card" data-module="investorwaterfalls" onclick="switchView('investorwaterfalls')" style="cursor:pointer">
+        <div class="module-card-icon" style="background:linear-gradient(135deg,#10b981 0%,#047857 100%);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="8" width="3" height="10"/><rect x="17" y="4" width="3" height="14"/></svg>
+        </div>
+        <div class="module-card-arrow">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </div>
+        <h3>Investor Waterfalls</h3>
+        <p>Distributions, AMF, pref and promote waterfalls, plus interest on our pref funds and investor loans — the monthly distro checklist in one place.</p>
         <div class="module-card-status live"><span class="dot"></span> Live</div>
       </div>
 
@@ -1619,6 +1636,11 @@
   <!-- Violation Tracker View -->
   <div class="manage-view" id="view-violationtracker" style="padding:24px 32px; overflow-y:auto; max-height:calc(100vh - 65px);">
     <div id="vtRoot"></div>
+  </div>
+
+  <!-- Investor Waterfalls View -->
+  <div class="manage-view" id="view-investorwaterfalls" style="padding:24px 32px; overflow-y:auto; max-height:calc(100vh - 65px);">
+    <div id="iwRoot"></div>
   </div>
 
   <!-- Rasheq View -->
@@ -1963,6 +1985,8 @@
         dealtracking: userRecord ? userRecord.access_deal_tracking !== false : true,
         violationtracker: userRecord ? userRecord.access_violation_tracker !== false : true,
         rasheq: userRecord ? userRecord.access_rasheq !== false : true,
+        // Executive + Accounting teams only (column default false)
+        investorwaterfalls: userRecord ? (userRecord.is_admin === true || userRecord.access_investor_waterfalls === true) : false,
       },
     };
 
@@ -1990,6 +2014,7 @@
     else if (currentView === 'dealtracking' && typeof dealTrackingInit === 'function') dealTrackingInit();
     else if (currentView === 'violationtracker' && typeof violationTrackerInit === 'function') violationTrackerInit();
     else if (currentView === 'rasheq' && typeof rasheqInit === 'function') rasheqInit();
+    else if (currentView === 'investorwaterfalls' && typeof investorWaterfallsInit === 'function') investorWaterfallsInit();
     else if (currentView === 'properties') loadProperties();
     else if (currentView === 'users') loadUsers();
     else if (currentView === 'jobs') loadCronJobs();
@@ -2135,6 +2160,7 @@
     initiatives: 'Active <span>Initiatives</span>',
     dealtracking: 'Deal <span>Tracking</span>',
     violationtracker: 'Violation <span>Tracker</span>',
+    investorwaterfalls: 'Investor <span>Waterfalls</span>',
     rasheq: 'General <span>First Mile</span>',
     exec2: 'Executive <span>Financials</span>',
     jobs: 'Scheduled <span>Jobs</span>',
@@ -2195,6 +2221,7 @@
     if (view === 'dealtracking' && typeof dealTrackingInit === 'function') dealTrackingInit();
     if (view === 'violationtracker' && typeof violationTrackerInit === 'function') violationTrackerInit();
     if (view === 'rasheq' && typeof rasheqInit === 'function') rasheqInit();
+    if (view === 'investorwaterfalls' && typeof investorWaterfallsInit === 'function') investorWaterfallsInit();
     if (view === 'marketresearch' && typeof marketResearchInit === 'function') marketResearchInit();
     if (view === 'exec2' && typeof exec2Init === 'function') exec2Init();
     if (view === 'exec') {
@@ -2239,7 +2266,7 @@
     // Research" link, or a URL pasted into the address bar) arrives with e.state === null, so
     // fall back to the id in the hash itself (&market=…, &deal=…, &project=…, &prop=…).
     const handler = _subNavHandlers[view];
-    const SUB_PARAM = { marketresearch: 'market', dealtracking: 'deal', violationtracker: 'prop', initiatives: 'project', financials: 'prop', rasheq: 'tab' };
+    const SUB_PARAM = { marketresearch: 'market', dealtracking: 'deal', violationtracker: 'prop', initiatives: 'project', financials: 'prop', rasheq: 'tab', investorwaterfalls: 'vehicle' };
     const sub = st.sub || (e.state == null && SUB_PARAM[view] ? getHashParam(SUB_PARAM[view]) : null);
     if (handler) { try { handler(sub || null); } catch (err) { console.error('subnav', view, err); } }
   });
@@ -2721,6 +2748,7 @@ $$;</pre></div>`;
     { key: 'deal_tracking', label: 'Deal Tracking' },
     { key: 'violation_tracker', label: 'Violations' },
     { key: 'rasheq', label: 'General FM' },
+    { key: 'investor_waterfalls', label: 'Inv. Waterfalls' },
     { key: 'users', label: 'Users' },
   ];
 
@@ -2818,6 +2846,7 @@ $$;</pre></div>`;
         access_deal_tracking: u.access_deal_tracking !== false,
         access_violation_tracker: u.access_violation_tracker !== false,
         access_rasheq: u.access_rasheq !== false,
+        access_investor_waterfalls: u.access_investor_waterfalls === true,
         access_users: u.access_users === true,
       }));
       renderUsers();
@@ -10610,6 +10639,7 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
 <script src="deal-tracking.js?v=__BUILD__"></script>
 <script src="violation-tracker.js?v=__BUILD__"></script>
 <script src="rasheq.js?v=__BUILD__"></script>
+<script src="investor-waterfalls.js?v=__BUILD__"></script>
 <script src="market-research.js?v=__BUILD__"></script>
 
 </body>
