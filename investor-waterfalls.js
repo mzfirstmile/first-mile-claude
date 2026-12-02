@@ -453,6 +453,10 @@
           const isCur = m === cur;
           out.push({ v, month: m, state: isCur ? 'due' : 'missed', amount: lastAmt, note: isCur ? (v.payment_day ? `usually paid on the ${v.payment_day}${v.payment_day > dom ? '' : ' — check'}` : 'not yet recorded') : 'no payment recorded' });
         }
+        // next 3 months, expected at the last payment's amount
+        for (let m = addMonths(lastPaid < cur ? cur : lastPaid, 1); m <= addMonths(cur, 3); m = addMonths(m, 1)) {
+          if (!sched.some((r) => ym(r.period) === m)) out.push({ v, month: m, state: 'upcoming', amount: lastAmt, note: 'expected — same as the last payment' });
+        }
       }
       if (v.kind === 'loan' && v.interest_rate) {
         // Each quarter's interest per the loan terms: principal × rate × days / basis, from the end of the
