@@ -372,7 +372,7 @@
     const amfBal = live.reduce((a, v) => a + Math.max(0, stats(v).amfBalance), 0);
     const owedUsd = live.reduce((a, v) => { const ac = stats(v).accrual; return a + (ac && ac.owed > 0 ? ac.owed / fxFor(v.currency) : 0); }, 0);
     const dueNow = due.filter((d) => d.state !== 'upcoming');
-    const months = []; for (let i = 11; i >= 0; i--) months.push(addMonths(ym(today()), -i));
+    const months = []; for (let i = 11; i >= -3; i--) months.push(addMonths(ym(today()), -i));
     // One row per property; vehicles that share a property collapse under an expandable row.
     const cellData = (v, m) => {
       const rs = _L.filter((r) => r.vehicle_id === v.id && ym(r.period) === m);
@@ -385,6 +385,7 @@
       if (c.inv) { cls = 'paid'; main = money(c.inv, cur); }
       else if (c.d && c.d.state === 'due') { cls = 'due'; main = c.d.amount ? `due ${money(c.d.amount, cur)}` : 'due'; }
       else if (c.d && c.d.state === 'missed') { cls = 'gap'; main = c.d.amount ? `missed ${money(c.d.amount, cur)}` : 'missed'; }
+      else if (c.d && c.d.state === 'upcoming' && c.d.amount) { main = `<span style="color:#64748b" title="Upcoming — amount per the terms">${money(c.d.amount, cur)}</span>`; }
       else if (c.sch) { main = `<span style="color:#94a3b8">${money(c.sch, cur)}</span>`; }
       const flag = c.inv && c.flag ? ` <span title="${esc(c.flag)}" style="color:${c.flag.includes('missed') ? '#dc2626' : '#d97706'}">●</span>` : '';
       return `<td class="cell num ${cls}"><div class="p">${main || '<span style="color:#cbd5e1">·</span>'}${flag}</div>${c.amf ? `<div class="f">AMF ${money(c.amf, cur)}</div>` : ''}</td>`;
@@ -407,6 +408,8 @@
           const c = { inv: 0, sch: 0, amf: 0, d: null, flag: '' };
           for (const [v, x] of cs) { c.inv += conv(x.inv, v); c.sch += conv(x.sch, v); c.amf += conv(x.amf, v); }
           const gaps = cs.filter(([, x]) => !x.inv && x.d && x.d.state !== 'upcoming');
+          const ups = cs.filter(([, x]) => !x.inv && x.d && x.d.state === 'upcoming');
+          if (!gaps.length && ups.length) c.d = { state: 'upcoming', amount: ups.reduce((a, [v, x]) => a + conv(x.d.amount || 0, v), 0) };
           if (gaps.length) { c.d = { state: gaps.find(([, x]) => x.d.state === 'missed') ? 'missed' : 'due', amount: gaps.reduce((a, [v, x]) => a + conv(x.d.amount || 0, v), 0) }; c.flag = gaps.map(([v, x]) => `${v.name}: ${x.d.state}`).join(', '); }
           return cellHTML(c, cur);
         }).join('');
@@ -428,7 +431,7 @@
       <div class="iw-section"><span>Distribution &amp; AMF checklist — last 12 months</span><span style="font-weight:500;text-transform:none;letter-spacing:0;color:#64748b;font-size:12px">green = paid · amber = due this period · red = expected but not recorded · grey = scheduled</span></div>
       ${[['Equity JVs &amp; preferred funds', live.filter((v) => v.kind !== 'loan')], ['Investor loans', live.filter((v) => v.kind === 'loan')]].filter(([, vs]) => vs.length).map(([title, vs], i) => `
       ${i ? `<div class="iw-section"><span>${title}</span></div>` : `<div style="margin:0 0 6px;font-size:13px;font-weight:600;color:#475569">${title}</div>`}
-      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${monthLabel(m)}</th>`).join('')}</tr></thead><tbody>${rowsFor(vs)}</tbody></table></div>`).join('')}
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num"${m > ym(today()) ? ' style="color:#94a3b8;font-style:italic" title="Upcoming"' : ''}>${monthLabel(m)}</th>`).join('')}</tr></thead><tbody>${rowsFor(vs)}</tbody></table></div>`).join('')}
       <div class="iw-note">Amounts are in each vehicle's currency (¥ for the JPY pref funds). Each row reads from <code>iw_ledger</code>; the Excel checklist is no longer the source of truth once payments are recorded here.</div>`;
   }
 
@@ -457,8 +460,8 @@
         const paidRows = _L.filter((r) => r.vehicle_id === v.id && r.entry_type === 'interest_paid' && r.status === 'actual');
         let from = paidRows.length ? monthEnd(paidRows.map((r) => ym(r.period)).sort().pop()) : _P.filter((p) => p.vehicle_id === v.id && p.wire_date).map((p) => p.wire_date).sort()[0];
         const qOf = (m) => { const q = Math.ceil(Number(m.slice(5)) / 3) * 3; return `${m.slice(0, 4)}-${String(q).padStart(2, '0')}`; };
-        const curQ = qOf(cur);
-        for (let q = qOf(addMonths(ym(from), from === monthEnd(ym(from)) ? 1 : 0)); from && q <= curQ; q = addMonths(q, 3)) {
+        const lastQ = qOf(addMonths(cur, 3));
+        for (let q = qOf(addMonths(ym(from), from === monthEnd(ym(from)) ? 1 : 0)); from && q <= lastQ; q = addMonths(q, 3)) {
           const to = monthEnd(q);
           if (sched.some((r) => ym(r.period) === q)) { from = to; continue; }
           const it = interestBetween(v, from, to);
@@ -1002,12 +1005,12 @@
         <td class="num"><button class="iw-btn small" onclick="iwAfMap(${esc(JSON.stringify(inv))})">Link to vehicle…</button></td></tr>`).join('')}
       </tbody></table></div>` : ''}
       ${_afRollups().map((g) => `<div class="iw-section"><span>${esc(g.cfg.property)} — top-line distribution tie-out</span></div>
-      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Month</th><th class="num">${esc(g.cfg.top)} (top line)</th><th class="num">→ ${esc(g.cfg.mid)}</th><th class="num">→ TIC side</th><th class="num">TIC paid in AppFolio</th><th class="num">Other TICs + FMC AMF</th><th class="num">${g.jvs.length} internal JVs paid</th><th class="num">→ FMC AM fee<div class="iw-sub">${esc(g.cfg.mid)} − JVs</div></th></tr></thead><tbody>
+      <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Month</th><th class="num">${esc(g.cfg.top)} (top line)</th><th class="num">→ ${esc(g.cfg.mid)}</th><th class="num">→ TIC side</th><th class="num">TIC paid in AppFolio</th><th class="num">Other TICs + FMC AMF</th><th class="num">${g.jvs.length} internal JVs paid</th><th class="num">→ First Mile Capital LLC<div class="iw-sub">sponsor share = ${esc(g.cfg.mid)} − JVs</div></th></tr></thead><tbody>
       ${g.rows.map((r) => `<tr><td>${monthLabel(r.m)}</td><td class="num">${r.top ? full(r.top) : '—'}</td><td class="num">${r.mid ? full(r.mid) : (r.top ? '<span class="iw-sub" title="No batch for this entity in the period — check AppFolio">not in AppFolio</span>' : '—')}</td>
         <td class="num">${r.top && r.mid ? full(r.ticSide) : '—'}</td><td class="num">${r.ticAf ? full(r.ticAf) : '—'}</td><td class="num">${r.top && r.mid ? full(r.ticOther) : '—'}</td>
-        <td class="num">${r.jv ? full(r.jv) : '—'}</td><td class="num" style="${r.mid && Math.abs(r.midGap) > 1 ? 'color:#047857;font-weight:600' : ''}">${r.mid ? full(r.midGap) : '—'}</td></tr>`).join('')}
+        <td class="num">${r.jv ? full(r.jv) : '—'}</td><td class="num">${r.mid ? full(r.midGap) + `<div class="iw-sub">${pct(r.midGap / r.mid, 2)} of ${esc(g.cfg.mid)}</div>` : '—'}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="iw-note">${esc(g.cfg.top)} is the property's whole monthly distribution in AppFolio. ${esc(g.cfg.mid)} receives its share and pays it out across the ${g.jvs.length} internal JVs (${g.jvs.map((v) => esc(v.name)).join(', ')}) plus First Mile Capital LLC's asset management fee on the whole JV (the last column; FMC income, separate from the AMF inside each JV's own batch); the rest goes to the tenant-in-common owners plus First Mile's asset management fee on the TIC entities (ICS Junction is exempt from the fee). Both top-line rows are marked “not tracked” in the reconciliation below so nothing is counted twice. A month with a top-line batch but no ${esc(g.cfg.mid)} batch (or vice versa) usually means the payment was booked in the next or previous period.</div>`).join('')}
+      <div class="iw-note">${esc(g.cfg.top)} is the property's whole monthly distribution in AppFolio. ${esc(g.cfg.mid)} receives its share and pays it out across the ${g.jvs.length} internal JVs (${g.jvs.map((v) => esc(v.name)).join(', ')}) plus First Mile Capital LLC's own share as Managing Sponsor (the last column — FMC's ownership interest in that entity, paid pro rata like the JVs; not a fee, and separate from the AMF inside each JV's own batch); the rest goes to the tenant-in-common owners plus First Mile's asset management fee on the TIC entities (ICS Junction is exempt from the fee). Both top-line rows are marked “not tracked” in the reconciliation below so nothing is counted twice. A month with a top-line batch but no ${esc(g.cfg.mid)} batch (or vice versa) usually means the payment was booked in the next or previous period.</div>`).join('')}
       <div class="iw-section"><span>Batches vs. ledger, by vehicle and month</span></div>
       <div class="iw-scroll"><table class="iw-t"><thead><tr><th>Vehicle</th><th>Month</th><th>AppFolio batches</th><th class="num">AppFolio</th><th class="num">Ledger distr.</th><th class="num">Ledger AMF</th><th class="num">Difference</th><th>Status</th><th></th></tr></thead><tbody>
       ${R.rows.map((r) => `<tr><td><a href="javascript:void 0" onclick="iwOpen('${r.v.id}')" class="iw-name">${esc(r.v.name)}</a></td><td>${monthLabel(r.month)}</td>
