@@ -137,6 +137,19 @@ async function geocodePhoton(q: string, state?: string): Promise<Geo | null> {
     return { lat: Number(f.geometry.coordinates[1]), lng: Number(f.geometry.coordinates[0]), display: [p.name, p.street && `${p.housenumber || ""} ${p.street}`.trim(), p.city, p.state].filter(Boolean).join(", "), source: "photon" };
   } catch { return null; }
 }
+// Esri ArcGIS World geocoder (findAddressCandidates without a token). Works from the edge runtime,
+// where OSM's Photon and Nominatim both answer 403. Result must be in the deal's state.
+async function geocodeArcgis(q: string, state?: string): Promise<Geo | null> {
+  try {
+    const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=5&countryCode=USA&outFields=City,Region,Addr_type&SingleLine=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return null;
+    const want = state ? US_STATES[state.toUpperCase()] : null;
+    const c = ((await res.json())?.candidates || []).find((x: any) => x.score >= 80 && (!want || x.attributes?.Region === want));
+    if (!c) return null;
+    return { lat: Number(c.location.y), lng: Number(c.location.x), display: `${c.address} (${c.attributes?.Addr_type})`, source: "arcgis" };
+  } catch { return null; }
+}
 async function geocodeCity(sb: any, city?: string, state?: string): Promise<Geo | null> {
   if (!city || !state) return null;
   let c = String(city).trim();
@@ -151,18 +164,18 @@ async function geocodeDeal(sb: any, ex: any): Promise<Geo | null> {
   const full = [ex.address, ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
   const cityQ = [ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
   if (ex.address && full) {
-    const g = (await geocodeCensus(full)) || (await geocodePhoton(full, ex.state)) || (await geocodeNominatim(full));
+    const g = (await geocodeCensus(full)) || (await geocodeArcgis(full, ex.state)) || (await geocodePhoton(full, ex.state));
     if (g) return g;
   }
   const c = await geocodeCity(sb, ex.city, ex.state);
   if (c) return c;
   if (cityQ) {
-    const g = (await geocodePhoton(cityQ, ex.state)) || (await geocodeNominatim(cityQ));
+    const g = (await geocodeArcgis(cityQ, ex.state)) || (await geocodePhoton(cityQ, ex.state));
     if (g) return { ...g, source: g.source + "_city" };
   }
   // last resort: the property's own name ("Arsenal Yards — Metro-Boston …" → "Arsenal Yards, MA")
   const nm = String(ex.deal_name || "").split(/\s[—–-]\s/)[0].trim();
-  if (nm) { const g = await geocodePhoton([nm, ex.state].filter(Boolean).join(", "), ex.state); if (g) return { ...g, source: "photon_name" }; }
+  if (nm) { const nq = [nm, ex.state].filter(Boolean).join(", "); const g = (await geocodeArcgis(nq, ex.state)) || (await geocodePhoton(nq, ex.state)); if (g) return { ...g, source: g.source + "_name" }; }
   return null;
 }
 // NYC boroughs / neighborhoods are not universe rows under their own names — map them to New York City
@@ -561,18 +574,6 @@ serve(async (req: Request) => {
       if (error || !email) return json({ error: "email not found" }, 404);
       const r = await handleApprovalReply(sb, email);
       return json(r);
-    }
-    if (body.action === "geotest" && body.q) {
-      // diagnostics: raw status of each geocoder as seen from the edge runtime
-      const probe = async (url: string, headers: any = {}) => { try { const r = await fetch(url, { headers, signal: AbortSignal.timeout(10000) }); return `${r.status} ${(await r.text()).slice(0, 160)}`; } catch (e) { return `ERR ${e}`; } };
-      const q = encodeURIComponent(body.q);
-      return json({
-        census: await probe(`https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${q}&benchmark=Public_AR_Current&format=json`),
-        photon: await probe(`https://photon.komoot.io/api/?limit=1&lang=en&q=${q}`),
-        photon_ua: await probe(`https://photon.komoot.io/api/?limit=1&lang=en&q=${q}`, { "User-Agent": "FirstMileCapital-DealIntake/1.0 (aiassistant@firstmilecap.com)" }),
-        nominatim: await probe(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${q}`, { "User-Agent": "FirstMileCapital-DealIntake/1.0 (aiassistant@firstmilecap.com)" }),
-        result: await geocodeDeal(sb, { address: body.q, state: body.state }),
-      });
     }
     if (body.dealId) {
       const { data: existing, error } = await sb.from("deal_tracking").select("*").eq("id", body.dealId).single();
