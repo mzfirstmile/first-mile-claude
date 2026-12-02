@@ -33,13 +33,25 @@ jobs:
           # kept stale market-research.js etc. after deploys. Local dev sees "?v=__BUILD__" (harmless).
           sed -i "s|__BUILD__|${GITHUB_SHA::7}|g" index.html
 
+      # Publish ONLY what the site loads. The repo also holds CLAUDE.md, migrations, scripts, budget
+      # data and deal files — uploading '.' made all of them public at admin.firstmilecap.com.
+      # A new page / module script / data file the browser fetches must be added here.
+      - name: Build site folder
+        run: |
+          mkdir -p _site/data
+          cp index.html exec.html spec-suite-3d.html CNAME _site/
+          cp *.js _site/
+          cp -R assets _site/
+          cp data/gl-accounts.json data/gl-old-to-new.json _site/data/
+          echo "Published files:"; find _site -type f | grep -v "^_site/assets/" | sort
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: '_site'
 
       - name: Deploy to GitHub Pages
         id: deployment
