@@ -162,7 +162,8 @@ async function geocodeCity(sb: any, city?: string, state?: string): Promise<Geo 
 }
 async function geocodeDeal(sb: any, ex: any): Promise<Geo | null> {
   const full = [ex.address, ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
-  const cityQ = [ex.city, ex.state, ex.zip].filter(Boolean).join(", ");
+  // a bare state is not a location (ArcGIS would return the state's centroid)
+  const cityQ = ex.city || ex.zip ? [ex.city, ex.state, ex.zip].filter(Boolean).join(", ") : "";
   if (ex.address && full) {
     const g = (await geocodeCensus(full)) || (await geocodeArcgis(full, ex.state)) || (await geocodePhoton(full, ex.state));
     if (g) return g;
