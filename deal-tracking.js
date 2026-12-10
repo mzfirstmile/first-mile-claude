@@ -14,6 +14,7 @@
   let _inited = false;
   let _deals = [];
   let _filter = 'all';
+  let _q = '';
   let _current = null;
   let _sort = { key: 'created_at', dir: 'desc' };
 
@@ -46,6 +47,11 @@
       #dtRoot .dt-chip { border:1px solid #e2e8f0; background:#fff; border-radius:20px; padding:5px 12px; font-size:13px; cursor:pointer; color:#475569; }
       #dtRoot .dt-chip.active { background:#1e293b; color:#fff; border-color:#1e293b; }
       #dtRoot .dt-chip b { margin-left:4px; opacity:.7; }
+      #dtRoot .dt-search { margin-left:auto; display:flex; align-items:center; gap:8px; }
+      #dtRoot .dt-search input { width:300px; max-width:60vw; padding:6px 12px; border:1px solid #e2e8f0; border-radius:20px; font-size:13px; outline:none; font-family:inherit; }
+      #dtRoot .dt-search input:focus { border-color:#0ea5e9; }
+      #dtRoot .dt-search span { font-size:12px; color:#64748b; white-space:nowrap; }
+      @media (max-width:767px) { #dtRoot .dt-search { margin-left:0; width:100%; } #dtRoot .dt-search input { flex:1; width:auto; max-width:none; } }
       #dtRoot table.dt-table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #e2e8f0; border-radius:12px; overflow:hidden; }
       #dtRoot table.dt-table th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:#64748b; padding:10px 12px; background:#f8fafc; border-bottom:1px solid #e2e8f0; cursor:pointer; white-space:nowrap; user-select:none; }
       #dtRoot table.dt-table th.num, #dtRoot table.dt-table td.num { text-align:right; }
@@ -111,7 +117,7 @@
 
   // ── Data ─────────────────────────────────────────────────
   async function _load() {
-    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
+    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker,seller,key_tenants,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
   }
   async function _loadOne(id) {
     const rows = await window.supaFetch('deal_tracking', `?select=*&id=eq.${id}`);
@@ -131,6 +137,14 @@
   // ── List view ────────────────────────────────────────────
   function _filtered() {
     let rows = _filter === 'all' ? _deals.slice() : _deals.filter((d) => d.status === _filter);
+    // Search box: every word must appear somewhere in the deal's text fields.
+    const words = _q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) rows = rows.filter((d) => {
+      const hay = [d.deal_name, d.address, d.city, d.state, d.asset_type, d.deal_type, d.email_subject, d.market_name,
+        d.broker, d.broker_name, d.broker_email, d.seller, d.submitted_by, d.submitted_by_name, d.notes, d.recommendation,
+        typeof d.key_tenants === 'string' ? d.key_tenants : JSON.stringify(d.key_tenants || '')].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
     const k = _sort.key, dir = _sort.dir === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
       let x = a[k], y = b[k];
@@ -148,8 +162,6 @@
     const avg = scored.length ? (scored.reduce((a, d) => a + Number(d.opportunity_score), 0) / scored.length).toFixed(1) : '—';
     const pursue = _deals.filter((d) => d.recommendation === 'Pursue').length;
     const thirty = _deals.filter((d) => Date.now() - new Date(d.created_at) < 30 * 864e5).length;
-    const rows = _filtered();
-    const th = (label, key, cls = '') => `<th class="${cls}" onclick="dtSort('${key}')">${label}${_sort.key === key ? (_sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</th>`;
 
     root.innerHTML = `
       <div class="dt-head">
@@ -172,7 +184,21 @@
       <div class="dt-chips">
         <span class="dt-chip ${_filter === 'all' ? 'active' : ''}" onclick="dtFilter('all')">All<b>${counts.all}</b></span>
         ${STATUSES.map((s) => `<span class="dt-chip ${_filter === s ? 'active' : ''}" onclick="dtFilter('${s}')">${STATUS_LABEL[s]}<b>${counts[s]}</b></span>`).join('')}
+        <div class="dt-search">
+          <input id="dtSearch" type="search" placeholder="Search deal, address, town, broker, tenant…" value="${esc(_q)}" oninput="dtSearch(this.value)" autocomplete="off">
+          <span id="dtSearchCount"></span>
+        </div>
       </div>
+      <div id="dtTableWrap"></div>
+    `;
+    _renderTable();
+  }
+
+  function _renderTable() {
+    const wrap = document.getElementById('dtTableWrap'); if (!wrap) return;
+    const rows = _filtered();
+    const th = (label, key, cls = '') => `<th class="${cls}" onclick="dtSort('${key}')">${label}${_sort.key === key ? (_sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</th>`;
+    wrap.innerHTML = `
       ${rows.length ? `<table class="dt-table">
         <thead><tr>
           ${th('Deal', 'deal_name')}${th('Asset', 'asset_type')}${th('Price', 'asking_price', 'num')}${th('Cap', 'cap_rate', 'num')}${th('Market match', 'market_name')}${th('Opp. score', 'opportunity_score', 'num')}${th('Rec.', 'recommendation')}${th('Submitted', 'created_at')}${th('Status', 'status')}
@@ -189,8 +215,10 @@
             <td>${fmtDate(d.created_at)}<div class="dt-sub">${esc(d.submitted_by_name || d.submitted_by || d.source || '')}</div></td>
             <td>${statusSel(d)}</td>
           </tr>`).join('')}</tbody>
-      </table>` : `<div class="dt-empty">No deals ${_filter === 'all' ? 'logged yet' : 'with status "' + STATUS_LABEL[_filter] + '"'}.<br><br>Forward a deal email to <b>aiassistant@firstmilecap.com</b> or click <b>+ Log Deal</b>.</div>`}
+      </table>` : `<div class="dt-empty">${_q.trim() ? 'No deals match “' + esc(_q.trim()) + '”' + (_filter === 'all' ? '' : ' with status "' + STATUS_LABEL[_filter] + '"') + '.' : 'No deals ' + (_filter === 'all' ? 'logged yet' : 'with status "' + STATUS_LABEL[_filter] + '"') + '.<br><br>Forward a deal email to <b>aiassistant@firstmilecap.com</b> or click <b>+ Log Deal</b>.'}</div>`}
     `;
+    const cnt = document.getElementById('dtSearchCount');
+    if (cnt) cnt.textContent = _q.trim() ? rows.length + ' match' + (rows.length === 1 ? '' : 'es') : '';
   }
 
   // ── Detail view ──────────────────────────────────────────
@@ -446,7 +474,8 @@
   window.dtOpen = (id) => _openDeal(id);
   window.dtBack = () => _backToList();
   window.dtFilter = (f) => { _filter = f; _renderList(); };
-  window.dtSort = (k) => { if (_sort.key === k) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc'; else _sort = { key: k, dir: k === 'deal_name' || k === 'market_name' || k === 'asset_type' ? 'asc' : 'desc' }; _renderList(); };
+  window.dtSearch = (v) => { _q = v || ''; _renderTable(); };
+  window.dtSort = (k) => { if (_sort.key === k) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc'; else _sort = { key: k, dir: k === 'deal_name' || k === 'market_name' || k === 'asset_type' ? 'asc' : 'desc' }; _renderTable(); };
   window.dtRefresh = async () => { try { await _load(); _current ? (_current = await _loadOne(_current.id), _renderDetail()) : _renderList(); _toast('Refreshed'); } catch (e) { _toast(e.message, true); } };
   window.dtSetStatus = _setStatus;
   window.dtSaveNotes = _saveNotes;
