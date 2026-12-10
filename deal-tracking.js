@@ -1,5 +1,7 @@
 /* ============================================================
-   Deal Tracking Module — deal-tracking.js
+   Deal Tracking & Pipeline Module — deal-tracking.js
+   Two tabs: the deal list (every logged deal) and the Pipeline board
+   (deals shortlisted with ☆, moved through STAGES via pipeline_stage).
    External IIFE module (same pattern as initiatives.js)
    Loaded via <script src="deal-tracking.js"> in index.html
    Called via window.dealTrackingInit() from switchView()
@@ -15,6 +17,14 @@
   let _deals = [];
   let _filter = 'all';
   let _q = '';
+  let _tab = 'deals';            // 'deals' | 'pipeline'
+  let _users = [];               // app_users for the pipeline owner picker
+
+  // Pipeline (shortlisted deals). deal_tracking.pipeline_stage NULL = not in the pipeline.
+  const STAGES = ['shortlist', 'underwriting', 'loi', 'diligence', 'closing', 'closed', 'dead'];
+  const STAGE_LABEL = { shortlist: 'Shortlist', underwriting: 'Underwriting', loi: 'LOI', diligence: 'Diligence', closing: 'Closing', closed: 'Closed', dead: 'Dead' };
+  const STAGE_COLOR = { shortlist: '#0ea5e9', underwriting: '#8b5cf6', loi: '#f59e0b', diligence: '#ec4899', closing: '#059669', closed: '#15803d', dead: '#94a3b8' };
+  const ACTIVE_STAGES = ['shortlist', 'underwriting', 'loi', 'diligence', 'closing'];
   let _current = null;
   let _sort = { key: 'created_at', dir: 'desc' };
 
@@ -47,6 +57,31 @@
       #dtRoot .dt-chip { border:1px solid #e2e8f0; background:#fff; border-radius:20px; padding:5px 12px; font-size:13px; cursor:pointer; color:#475569; }
       #dtRoot .dt-chip.active { background:#1e293b; color:#fff; border-color:#1e293b; }
       #dtRoot .dt-chip b { margin-left:4px; opacity:.7; }
+      #dtRoot .dt-tabs { display:flex; gap:4px; border-bottom:1px solid #e2e8f0; margin:16px 0 16px; }
+      #dtRoot .dt-tab { background:none; border:none; border-bottom:2px solid transparent; padding:9px 14px; font-size:14px; font-weight:600; color:#64748b; cursor:pointer; margin-bottom:-1px; font-family:inherit; }
+      #dtRoot .dt-tab.active { color:#0f172a; border-bottom-color:#0ea5e9; }
+      #dtRoot .dt-tab b { margin-left:6px; font-size:12px; background:#f1f5f9; color:#475569; border-radius:10px; padding:1px 7px; }
+      #dtRoot .dt-star { background:none; border:none; font-size:18px; line-height:1; cursor:pointer; color:#cbd5e1; padding:2px; }
+      #dtRoot .dt-star:hover { color:#f59e0b; }
+      #dtRoot .dt-star.on { color:#f59e0b; }
+      #dtRoot .dt-board { display:flex; gap:12px; overflow-x:auto; padding-bottom:12px; align-items:flex-start; }
+      #dtRoot .dt-col { flex:0 0 260px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; min-height:120px; }
+      #dtRoot .dt-col.muted { flex-basis:220px; opacity:.85; }
+      #dtRoot .dt-col.over { border-color:#0ea5e9; background:#f0f9ff; }
+      #dtRoot .dt-col-head { display:flex; justify-content:space-between; align-items:baseline; padding:10px 12px; border-top:3px solid; border-radius:10px 10px 0 0; font-size:13px; }
+      #dtRoot .dt-col-head span { font-size:12px; color:#64748b; }
+      #dtRoot .dt-col-body { padding:0 8px 8px; display:flex; flex-direction:column; gap:8px; }
+      #dtRoot .dt-col-empty { color:#cbd5e1; text-align:center; padding:16px 0; font-size:13px; }
+      #dtRoot .dt-card { background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px; cursor:pointer; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+      #dtRoot .dt-card:hover { border-color:#0ea5e9; }
+      #dtRoot .dt-card.dragging { opacity:.5; }
+      #dtRoot .dt-card-top { display:flex; justify-content:space-between; gap:6px; align-items:flex-start; }
+      #dtRoot .dt-card-top .dt-name { font-size:13.5px; }
+      #dtRoot .dt-card-nums { display:flex; gap:10px; flex-wrap:wrap; font-size:12.5px; margin-top:6px; color:#334155; font-weight:600; }
+      #dtRoot .dt-next { width:100%; box-sizing:border-box; margin-top:8px; border:1px dashed #e2e8f0; border-radius:6px; padding:5px 8px; font-size:12.5px; font-family:inherit; }
+      #dtRoot .dt-next:focus { border-style:solid; border-color:#0ea5e9; outline:none; }
+      #dtRoot .dt-card-foot { display:flex; gap:6px; margin-top:6px; }
+      #dtRoot .dt-card-foot select { flex:1; min-width:0; font-size:12px; padding:3px 4px; border:1px solid #e2e8f0; border-radius:6px; background:#fff; font-family:inherit; }
       #dtRoot .dt-search { margin-left:auto; display:flex; align-items:center; gap:8px; }
       #dtRoot .dt-search input { width:300px; max-width:60vw; padding:6px 12px; border:1px solid #e2e8f0; border-radius:20px; font-size:13px; outline:none; font-family:inherit; }
       #dtRoot .dt-search input:focus { border-color:#0ea5e9; }
@@ -114,10 +149,19 @@
     t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), isErr ? 5000 : 2500);
   }
   function _root() { return document.getElementById('dtRoot'); }
+  const stagePill = (st) => (st ? `<span class="pill" style="background:${STAGE_COLOR[st] || '#94a3b8'}">${esc(STAGE_LABEL[st] || st)}</span>` : '');
+  const starBtn = (d) => `<button class="dt-star ${d.pipeline_stage ? 'on' : ''}" onclick="event.stopPropagation();dtShortlist('${d.id}')" title="${d.pipeline_stage ? 'In pipeline (' + (STAGE_LABEL[d.pipeline_stage] || '') + ') — click to remove' : 'Shortlist: add to the pipeline'}">${d.pipeline_stage ? '★' : '☆'}</button>`;
+  const _me = () => { const u = window.currentUser || {}; return u.email || ''; };
+  const _daysSince = (t) => (t ? Math.max(0, Math.floor((Date.now() - new Date(t)) / 864e5)) : null);
+  function _syncTabHash() {
+    if (_current || !history.replaceState) return;
+    const want = '#dealtracking' + (_tab === 'pipeline' ? '&tab=pipeline' : '');
+    if (location.hash.startsWith('#dealtracking') && location.hash !== want) history.replaceState({ view: 'dealtracking', sub: null }, '', want);
+  }
 
   // ── Data ─────────────────────────────────────────────────
   async function _load() {
-    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker,seller,key_tenants,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
+    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker,seller,key_tenants,pipeline_stage,pipeline_added_at,pipeline_added_by,pipeline_owner,pipeline_next_step,pipeline_updated_at,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
   }
   async function _loadOne(id) {
     const rows = await window.supaFetch('deal_tracking', `?select=*&id=eq.${id}`);
@@ -135,16 +179,19 @@
   }
 
   // ── List view ────────────────────────────────────────────
+  // Search box: every word must appear somewhere in the deal's text fields.
+  function _matches(d) {
+    const words = _q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const hay = [d.deal_name, d.address, d.city, d.state, d.asset_type, d.deal_type, d.email_subject, d.market_name,
+      d.broker, d.broker_name, d.broker_email, d.seller, d.submitted_by, d.submitted_by_name, d.notes, d.recommendation,
+      d.pipeline_next_step, d.pipeline_owner, d.pipeline_stage && STAGE_LABEL[d.pipeline_stage],
+      typeof d.key_tenants === 'string' ? d.key_tenants : JSON.stringify(d.key_tenants || '')].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }
   function _filtered() {
     let rows = _filter === 'all' ? _deals.slice() : _deals.filter((d) => d.status === _filter);
-    // Search box: every word must appear somewhere in the deal's text fields.
-    const words = _q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (words.length) rows = rows.filter((d) => {
-      const hay = [d.deal_name, d.address, d.city, d.state, d.asset_type, d.deal_type, d.email_subject, d.market_name,
-        d.broker, d.broker_name, d.broker_email, d.seller, d.submitted_by, d.submitted_by_name, d.notes, d.recommendation,
-        typeof d.key_tenants === 'string' ? d.key_tenants : JSON.stringify(d.key_tenants || '')].join(' ').toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
+    rows = rows.filter(_matches);
     const k = _sort.key, dir = _sort.dir === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
       let x = a[k], y = b[k];
@@ -163,17 +210,48 @@
     const pursue = _deals.filter((d) => d.recommendation === 'Pursue').length;
     const thirty = _deals.filter((d) => Date.now() - new Date(d.created_at) < 30 * 864e5).length;
 
-    root.innerHTML = `
+    const inPipe = _deals.filter((d) => d.pipeline_stage);
+    const activePipe = inPipe.filter((d) => ACTIVE_STAGES.includes(d.pipeline_stage));
+    _syncTabHash();
+    const tabs = `
+      <div class="dt-tabs" role="tablist">
+        <button class="dt-tab ${_tab === 'deals' ? 'active' : ''}" role="tab" onclick="dtTab('deals')">Deal Tracking <b>${_deals.length}</b></button>
+        <button class="dt-tab ${_tab === 'pipeline' ? 'active' : ''}" role="tab" onclick="dtTab('pipeline')">★ Pipeline <b>${activePipe.length}</b></button>
+      </div>`;
+    const search = `
+        <div class="dt-search">
+          <input id="dtSearch" type="search" placeholder="Search deal, address, town, broker, tenant…" value="${esc(_q)}" oninput="dtSearch(this.value)" autocomplete="off">
+          <span id="dtSearchCount"></span>
+        </div>`;
+    const head = `
       <div class="dt-head">
         <div>
-          <h2>Deal Tracking</h2>
+          <h2>Deal Tracking &amp; Pipeline</h2>
           <p>Prospective deals emailed to <b>aiassistant@firstmilecap.com</b> are logged here automatically, matched to the nearest town in Market Research, scored, and the sender gets an opportunity report back. You can also paste a deal below.</p>
         </div>
         <div class="dt-actions">
           <button class="dt-btn" onclick="dtRefresh()">↻ Refresh</button>
           <button class="dt-btn primary" onclick="dtOpenLogModal()">+ Log Deal</button>
         </div>
+      </div>${tabs}`;
+
+    if (_tab === 'pipeline') {
+      const sum = (arr) => arr.reduce((a, d) => a + (Number(d.asking_price) || 0), 0);
+      root.innerHTML = head + `
+      <div class="dt-kpis">
+        <div class="dt-kpi"><div class="v">${activePipe.length}</div><div class="l">Active pipeline deals</div></div>
+        <div class="dt-kpi"><div class="v">${fmt$k(sum(activePipe))}</div><div class="l">Asking price, active</div></div>
+        <div class="dt-kpi"><div class="v">${inPipe.filter((d) => ['loi', 'diligence', 'closing'].includes(d.pipeline_stage)).length}</div><div class="l">LOI or later</div></div>
+        <div class="dt-kpi"><div class="v" style="color:#15803d">${inPipe.filter((d) => d.pipeline_stage === 'closed').length}</div><div class="l">Closed</div></div>
+        <div class="dt-kpi"><div class="v" style="color:#94a3b8">${inPipe.filter((d) => d.pipeline_stage === 'dead').length}</div><div class="l">Dead</div></div>
       </div>
+      <div class="dt-chips"><span class="dt-meta">Drag cards between stages, or use the stage menu on each card. Star a deal on the Deal Tracking tab to add it here.</span>${search}</div>
+      <div id="dtBoard"></div>`;
+      _renderBoard();
+      return;
+    }
+
+    root.innerHTML = head + `
       <div class="dt-kpis">
         <div class="dt-kpi"><div class="v">${_deals.length}</div><div class="l">Deals logged</div></div>
         <div class="dt-kpi"><div class="v">${thirty}</div><div class="l">Last 30 days</div></div>
@@ -184,10 +262,7 @@
       <div class="dt-chips">
         <span class="dt-chip ${_filter === 'all' ? 'active' : ''}" onclick="dtFilter('all')">All<b>${counts.all}</b></span>
         ${STATUSES.map((s) => `<span class="dt-chip ${_filter === s ? 'active' : ''}" onclick="dtFilter('${s}')">${STATUS_LABEL[s]}<b>${counts[s]}</b></span>`).join('')}
-        <div class="dt-search">
-          <input id="dtSearch" type="search" placeholder="Search deal, address, town, broker, tenant…" value="${esc(_q)}" oninput="dtSearch(this.value)" autocomplete="off">
-          <span id="dtSearchCount"></span>
-        </div>
+        ${search}
       </div>
       <div id="dtTableWrap"></div>
     `;
@@ -201,11 +276,12 @@
     wrap.innerHTML = `
       ${rows.length ? `<table class="dt-table">
         <thead><tr>
-          ${th('Deal', 'deal_name')}${th('Asset', 'asset_type')}${th('Price', 'asking_price', 'num')}${th('Cap', 'cap_rate', 'num')}${th('Market match', 'market_name')}${th('Opp. score', 'opportunity_score', 'num')}${th('Rec.', 'recommendation')}${th('Submitted', 'created_at')}${th('Status', 'status')}
+          <th style="width:28px" title="Shortlist into the pipeline"></th>${th('Deal', 'deal_name')}${th('Asset', 'asset_type')}${th('Price', 'asking_price', 'num')}${th('Cap', 'cap_rate', 'num')}${th('Market match', 'market_name')}${th('Opp. score', 'opportunity_score', 'num')}${th('Rec.', 'recommendation')}${th('Submitted', 'created_at')}${th('Status', 'status')}
         </tr></thead>
         <tbody>${rows.map((d) => `
           <tr class="row" onclick="dtOpen('${d.id}')">
-            <td><div class="dt-name">${esc(d.deal_name || d.email_subject || 'Untitled deal')}</div><div class="dt-sub">${esc([d.address, d.city, d.state].filter(Boolean).join(', '))}</div></td>
+            <td>${starBtn(d)}</td>
+            <td><div class="dt-name">${d.pipeline_stage ? stagePill(d.pipeline_stage) + ' ' : ''}${esc(d.deal_name || d.email_subject || 'Untitled deal')}</div><div class="dt-sub">${esc([d.address, d.city, d.state].filter(Boolean).join(', '))}</div></td>
             <td>${esc(d.asset_type || '—')}${d.sf ? `<div class="dt-sub">${fmtN(d.sf)} SF</div>` : d.units ? `<div class="dt-sub">${fmtN(d.units)} units</div>` : ''}</td>
             <td class="num">${fmt$k(d.asking_price)}${d.price_psf ? `<div class="dt-sub">${fmt$(d.price_psf)}/SF</div>` : ''}</td>
             <td class="num">${d.cap_rate != null ? Number(d.cap_rate).toFixed(2) + '%' : '—'}</td>
@@ -332,7 +408,7 @@
     const d = _current, root = _root(); if (!d || !root) return;
     const a = d.assessment || {};
     root.innerHTML = `
-      <button class="dt-back" onclick="dtBack()">← Back to Deal Tracking</button>
+      <button class="dt-back" onclick="dtBack()">← Back to ${_tab === 'pipeline' ? 'Pipeline' : 'Deal Tracking'}</button>
       <div class="dt-detail-head">
         <div>
           <h2>${esc(d.deal_name || d.email_subject || 'Untitled deal')}</h2>
@@ -346,6 +422,9 @@
           </div>
         </div>
         <div class="dt-actions" style="align-items:flex-start">
+          ${d.pipeline_stage
+            ? `<select class="dt-status" title="Pipeline stage" onchange="dtSetStage('${d.id}', this.value)" style="border-color:${STAGE_COLOR[d.pipeline_stage]};font-weight:600">${STAGES.map((st) => `<option value="${st}" ${d.pipeline_stage === st ? 'selected' : ''}>★ ${STAGE_LABEL[st]}</option>`).join('')}<option value="">Remove from pipeline</option></select>`
+            : `<button class="dt-btn primary" onclick="dtSetStage('${d.id}','shortlist')" title="Shortlist this deal into the pipeline">☆ Add to Pipeline</button>`}
           ${statusSel(d)}
           <button class="dt-btn" id="dtRescoreBtn" onclick="dtRescore('${d.id}', false)" title="Re-run market match + assessment using the stored deal facts">↻ Re-score</button>
           <button class="dt-btn" onclick="dtRescore('${d.id}', true)" title="Re-extract facts from the original text, then re-score">↻ Re-extract</button>
@@ -375,6 +454,85 @@
     if (!fromHistory && window.subNavBack) { if (window.subNavBack('dealtracking')) return; }
     if (window.replaceSubNav) window.replaceSubNav('dealtracking');
     _renderList();
+  }
+
+  // ── Pipeline board ───────────────────────────────────────
+  function _renderBoard() {
+    const el = document.getElementById('dtBoard'); if (!el) return;
+    const rows = _deals.filter((d) => d.pipeline_stage && _matches(d));
+    const cnt = document.getElementById('dtSearchCount');
+    if (cnt) cnt.textContent = _q.trim() ? rows.length + ' match' + (rows.length === 1 ? '' : 'es') : '';
+    const ownerOpts = (d) => `<option value="">Owner…</option>` + _users.map((u) => `<option value="${esc(u.email)}" ${d.pipeline_owner === u.email ? 'selected' : ''}>${esc(u.name || u.email)}</option>`).join('')
+      + (d.pipeline_owner && !_users.some((u) => u.email === d.pipeline_owner) ? `<option value="${esc(d.pipeline_owner)}" selected>${esc(d.pipeline_owner)}</option>` : '');
+    const card = (d) => {
+      const days = _daysSince(d.pipeline_updated_at || d.pipeline_added_at);
+      return `<div class="dt-card" draggable="true" data-id="${d.id}" onclick="dtOpen('${d.id}')">
+        <div class="dt-card-top"><div class="dt-name">${esc(d.deal_name || d.email_subject || 'Untitled deal')}</div>${recPill(d.recommendation)}</div>
+        <div class="dt-sub">${esc([d.city, d.state].filter(Boolean).join(', ') || d.address || '—')} · ${esc(d.asset_type || '—')}</div>
+        <div class="dt-card-nums"><span>${fmt$k(d.asking_price)}</span><span>${d.cap_rate != null ? Number(d.cap_rate).toFixed(2) + '% cap' : '— cap'}</span><span>${d.opportunity_score != null ? Number(d.opportunity_score).toFixed(1) : '—'} ${tierPill(d.opportunity_tier)}</span></div>
+        <input class="dt-next" placeholder="Next step…" value="${esc(d.pipeline_next_step || '')}" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter')this.blur()" onblur="dtPipeField('${d.id}','pipeline_next_step',this.value)">
+        <div class="dt-card-foot" onclick="event.stopPropagation()">
+          <select onchange="dtPipeField('${d.id}','pipeline_owner',this.value)">${ownerOpts(d)}</select>
+          <select onchange="dtSetStage('${d.id}',this.value)">${STAGES.map((st) => `<option value="${st}" ${d.pipeline_stage === st ? 'selected' : ''}>${STAGE_LABEL[st]}</option>`).join('')}<option value="">Remove from pipeline</option></select>
+        </div>
+        <div class="dt-sub" style="margin-top:4px">${days != null ? (days === 0 ? 'moved today' : days + 'd in stage') : ''}</div>
+      </div>`;
+    };
+    el.innerHTML = `<div class="dt-board">${STAGES.map((st) => {
+      const list = rows.filter((d) => d.pipeline_stage === st).sort((a, b) => new Date(b.pipeline_updated_at || 0) - new Date(a.pipeline_updated_at || 0));
+      const total = list.reduce((a, d) => a + (Number(d.asking_price) || 0), 0);
+      return `<div class="dt-col ${ACTIVE_STAGES.includes(st) ? '' : 'muted'}" data-stage="${st}">
+        <div class="dt-col-head" style="border-top-color:${STAGE_COLOR[st]}"><b>${STAGE_LABEL[st]}</b><span>${list.length}${total ? ' · ' + fmt$k(total) : ''}</span></div>
+        <div class="dt-col-body">${list.map(card).join('') || '<div class="dt-col-empty">—</div>'}</div>
+      </div>`;
+    }).join('')}</div>`;
+    // drag & drop between stage columns
+    el.querySelectorAll('.dt-card').forEach((c) => c.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); }));
+    el.querySelectorAll('.dt-card').forEach((c) => c.addEventListener('dragend', () => c.classList.remove('dragging')));
+    el.querySelectorAll('.dt-col').forEach((col) => {
+      col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
+      col.addEventListener('dragleave', () => col.classList.remove('over'));
+      col.addEventListener('drop', (e) => { e.preventDefault(); col.classList.remove('over'); const id = e.dataTransfer.getData('text/plain'); if (id) _setStage(id, col.dataset.stage); });
+    });
+  }
+  async function _loadUsers() {
+    if (_users.length) return;
+    try { _users = ((await window.supaFetch('app_users', '?select=email,display_name&order=display_name.asc')) || []).map((u) => ({ email: u.email, name: u.display_name })); _users = _users.filter((u) => u.email && !/aiassistant@/i.test(u.email)); } catch (e) { _users = []; }
+  }
+  function _refreshView() {
+    if (_current) _renderDetail();
+    else if (_tab === 'pipeline') { _renderList(); }
+    else _renderTable();
+  }
+  async function _patchDeal(id, patch) {
+    await window.supaWrite('deal_tracking', 'PATCH', patch, `?id=eq.${id}`);
+    const d = _deals.find((x) => x.id === id); if (d) Object.assign(d, patch);
+    if (_current && _current.id === id) Object.assign(_current, patch);
+  }
+  async function _setStage(id, stage) {
+    const d = _deals.find((x) => x.id === id) || (_current && _current.id === id ? _current : null);
+    const now = new Date().toISOString();
+    if (!stage) {
+      if (d && d.pipeline_stage && d.pipeline_stage !== 'shortlist' && !confirm(`Remove "${d.deal_name || 'this deal'}" from the pipeline? Its stage (${STAGE_LABEL[d.pipeline_stage]}), owner and next step are cleared.`)) { _refreshView(); return; }
+      try { await _patchDeal(id, { pipeline_stage: null, pipeline_owner: null, pipeline_next_step: null, pipeline_added_at: null, pipeline_added_by: null, pipeline_updated_at: now }); _toast('Removed from pipeline'); } catch (e) { _toast('Failed: ' + e.message, true); }
+      _current ? _renderDetail() : _renderList(); return;
+    }
+    if (d && d.pipeline_stage === stage) return;
+    const patch = { pipeline_stage: stage, pipeline_updated_at: now };
+    if (!d || !d.pipeline_stage) Object.assign(patch, { pipeline_added_at: now, pipeline_added_by: _me() || null, pipeline_owner: (d && d.pipeline_owner) || _me() || null });
+    try { await _patchDeal(id, patch); _toast((d && d.pipeline_stage ? 'Stage → ' : 'Added to pipeline: ') + STAGE_LABEL[stage]); } catch (e) { _toast('Failed: ' + e.message, true); }
+    _current ? _renderDetail() : _renderList();
+  }
+  async function _shortlist(id) {
+    const d = _deals.find((x) => x.id === id);
+    return _setStage(id, d && d.pipeline_stage ? '' : 'shortlist');
+  }
+  async function _pipeField(id, field, value) {
+    if (!['pipeline_owner', 'pipeline_next_step'].includes(field)) return;
+    const d = _deals.find((x) => x.id === id);
+    const v = (value || '').trim() || null;
+    if (d && (d[field] || null) === v) return;
+    try { await _patchDeal(id, { [field]: v }); _toast('Saved'); } catch (e) { _toast('Failed: ' + e.message, true); }
   }
 
   // ── Log Deal modal ───────────────────────────────────────
@@ -466,7 +624,7 @@
     } catch (e) { _toast('Failed: ' + e.message, true); if (btn) { btn.disabled = false; btn.textContent = '✉ Broker reply → Ricky'; } }
   }
   async function _delete(id) {
-    if (!confirm('Delete this deal from Deal Tracking? This cannot be undone.')) return;
+    if (!confirm('Delete this deal from Deal Tracking & Pipeline? This cannot be undone.')) return;
     try { await window.supaWrite('deal_tracking', 'DELETE', null, `?id=eq.${id}`); await _load(); _backToList(); _toast('Deal deleted'); } catch (e) { _toast('Delete failed: ' + e.message, true); }
   }
 
@@ -474,7 +632,11 @@
   window.dtOpen = (id) => _openDeal(id);
   window.dtBack = () => _backToList();
   window.dtFilter = (f) => { _filter = f; _renderList(); };
-  window.dtSearch = (v) => { _q = v || ''; _renderTable(); };
+  window.dtSearch = (v) => { _q = v || ''; _tab === 'pipeline' ? _renderBoard() : _renderTable(); };
+  window.dtTab = (t) => { _tab = t === 'pipeline' ? 'pipeline' : 'deals'; if (_tab === 'pipeline') _loadUsers().then(() => { if (_tab === 'pipeline' && !_current) _renderBoard(); }); _renderList(); };
+  window.dtShortlist = _shortlist;
+  window.dtSetStage = _setStage;
+  window.dtPipeField = _pipeField;
   window.dtSort = (k) => { if (_sort.key === k) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc'; else _sort = { key: k, dir: k === 'deal_name' || k === 'market_name' || k === 'asset_type' ? 'asc' : 'desc' }; _renderTable(); };
   window.dtRefresh = async () => { try { await _load(); _current ? (_current = await _loadOne(_current.id), _renderDetail()) : _renderList(); _toast('Refreshed'); } catch (e) { _toast(e.message, true); } };
   window.dtSetStatus = _setStatus;
@@ -497,12 +659,13 @@
     root.innerHTML = '<div style="padding:40px;color:#64748b">Loading deals…</div>';
     try {
       await _load();
+      if (window.getHashParam && window.getHashParam('tab') === 'pipeline') { _tab = 'pipeline'; _loadUsers().then(() => { if (_tab === 'pipeline' && !_current) _renderBoard(); }); }
       const deep = window.getHashParam && window.getHashParam('deal');
       if (deep) { _openDeal(deep, true); return; }
       if (_current) { _current = await _loadOne(_current.id); if (_current) { _renderDetail(); return; } }
       _renderList();
     } catch (e) {
-      root.innerHTML = `<div class="dt-empty">Could not load Deal Tracking: ${esc(e.message)}<br><br><small>Has <code>migration/create-deal-tracking.sql</code> been run?</small></div>`;
+      root.innerHTML = `<div class="dt-empty">Could not load Deal Tracking & Pipeline: ${esc(e.message)}<br><br><small>Has <code>migration/create-deal-tracking.sql</code> been run?</small></div>`;
     }
   };
 })();
