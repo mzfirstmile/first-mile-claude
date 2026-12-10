@@ -17,6 +17,10 @@
   let _deals = [];
   let _filter = 'all';
   let _q = '';
+  // List filters (Deal Tracking tab), Market Research style. Sets = multi-select chips.
+  const _F0 = () => ({ rec: new Set(), tier: new Set(), ttier: new Set(), metro: '', state: '', asset: '', price: '', days: '', pipe: '' });
+  let _f = _F0();
+  const PRICE_BANDS = { lt25: ['Under $25M', 0, 25e6], m25: ['$25M – $75M', 25e6, 75e6], m75: ['$75M – $150M', 75e6, 150e6], gt150: ['$150M+', 150e6, Infinity], none: ['No price', null, null] };
   let _tab = 'deals';            // 'deals' | 'pipeline'
   let _users = [];               // app_users for the pipeline owner picker
 
@@ -57,6 +61,16 @@
       #dtRoot .dt-chip { border:1px solid #e2e8f0; background:#fff; border-radius:20px; padding:5px 12px; font-size:13px; cursor:pointer; color:#475569; }
       #dtRoot .dt-chip.active { background:#1e293b; color:#fff; border-color:#1e293b; }
       #dtRoot .dt-chip b { margin-left:4px; opacity:.7; }
+      #dtRoot .dt-kpi.click { cursor:pointer; transition:border-color .15s, box-shadow .15s; }
+      #dtRoot .dt-kpi.click:hover { border-color:#0ea5e9; }
+      #dtRoot .dt-kpi.click.on { border-color:#0ea5e9; box-shadow:0 0 0 2px rgba(14,165,233,.18); }
+      #dtRoot .dt-filters { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin:-2px 0 14px; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; }
+      #dtRoot .dt-fgroup { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+      #dtRoot .dt-flabel { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#64748b; margin-right:2px; }
+      #dtRoot .dt-chip.sm { padding:3px 10px; font-size:12.5px; }
+      #dtRoot .dt-fsel { border:1px solid #e2e8f0; background:#fff; border-radius:8px; padding:5px 8px; font-size:12.5px; color:#334155; font-family:inherit; max-width:200px; }
+      #dtRoot .dt-fsel.on { border-color:#0ea5e9; color:#0369a1; font-weight:600; background:#f0f9ff; }
+      #dtRoot .dt-clear { background:none; border:none; color:#b91c1c; font-size:12.5px; font-weight:600; cursor:pointer; padding:4px 6px; font-family:inherit; }
       #dtRoot .dt-tabs { display:flex; gap:4px; border-bottom:1px solid #e2e8f0; margin:16px 0 16px; }
       #dtRoot .dt-tab { background:none; border:none; border-bottom:2px solid transparent; padding:9px 14px; font-size:14px; font-weight:600; color:#64748b; cursor:pointer; margin-bottom:-1px; font-family:inherit; }
       #dtRoot .dt-tab.active { color:#0f172a; border-bottom-color:#0ea5e9; }
@@ -161,7 +175,8 @@
 
   // ── Data ─────────────────────────────────────────────────
   async function _load() {
-    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker,seller,key_tenants,pipeline_stage,pipeline_added_at,pipeline_added_by,pipeline_owner,pipeline_next_step,pipeline_updated_at,broker_reply_status,broker_reply_sent_at&order=created_at.desc&limit=1000');
+    _deals = await window.supaFetch('deal_tracking', '?select=id,created_at,updated_at,source,submitted_by,submitted_by_name,email_subject,deal_name,address,city,state,asset_type,deal_type,sf,units,asking_price,price_psf,noi,cap_rate,occupancy_pct,market_id,market_name,market_distance_mi,market_score_res,market_tier_res,market_score_office,market_tier_office,market_rank_office,market_rank_res,scoring_view,opportunity_score,opportunity_tier,town_score:extracted->>town_score,area_n:extracted->area->>n,recommendation,status,notes,replied_at,broker_email,broker_name,broker,seller,key_tenants,pipeline_stage,pipeline_added_at,pipeline_added_by,pipeline_owner,pipeline_next_step,pipeline_updated_at,broker_reply_status,broker_reply_sent_at,mkt:market_research_markets(nearest_top50_city)&order=created_at.desc&limit=1000');
+    _deals.forEach((d) => { d.metro = (d.mkt && d.mkt.nearest_top50_city) || null; delete d.mkt; });
   }
   async function _loadOne(id) {
     const rows = await window.supaFetch('deal_tracking', `?select=*&id=eq.${id}`);
@@ -179,6 +194,57 @@
   }
 
   // ── List view ────────────────────────────────────────────
+  // Matched town's own Market Research tier, in the deal's scoring view (office or residential).
+  const _townTier = (d) => (d.scoring_view === 'office' ? d.market_tier_office : d.market_tier_res) || null;
+  function _passes(d, skip) {
+    const f = _f;
+    if (skip !== 'rec' && f.rec.size && !f.rec.has(d.recommendation || '—')) return false;
+    if (skip !== 'tier' && f.tier.size && !f.tier.has(String(d.opportunity_tier || '—'))) return false;
+    if (skip !== 'ttier' && f.ttier.size && !f.ttier.has(String(_townTier(d) || '—'))) return false;
+    if (f.metro && (d.metro || '—') !== f.metro) return false;
+    if (f.state && (d.state || '—') !== f.state) return false;
+    if (f.asset && (d.asset_type || '—') !== f.asset) return false;
+    if (f.price) {
+      const b = PRICE_BANDS[f.price], p = Number(d.asking_price);
+      if (f.price === 'none') { if (d.asking_price != null && p > 0) return false; }
+      else if (!(p >= b[1] && p < b[2])) return false;
+    }
+    if (f.days && Date.now() - new Date(d.created_at) > Number(f.days) * 864e5) return false;
+    if (f.pipe === 'in' && !d.pipeline_stage) return false;
+    if (f.pipe === 'out' && d.pipeline_stage) return false;
+    return true;
+  }
+  const _activeFilters = () => _f.rec.size + _f.tier.size + _f.ttier.size + ['metro', 'state', 'asset', 'price', 'days', 'pipe'].filter((k) => _f[k]).length + (_filter !== 'all' ? 1 : 0) + (_q.trim() ? 1 : 0);
+  function _renderFilters() {
+    const el = document.getElementById('dtFilterBar'); if (!el) return;
+    const base = _deals.filter((d) => (_filter === 'all' || d.status === _filter) && _matches(d));
+    const cnt = (fn) => base.filter(fn).length;
+    const optList = (key, label, getter, labeller) => {
+      const m = new Map();
+      base.forEach((d) => { const v = getter(d) || '—'; m.set(v, (m.get(v) || 0) + 1); });
+      const vals = [...m.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+      if (_f[key] && !m.has(_f[key])) vals.push([_f[key], 0]);
+      return `<select class="dt-fsel ${_f[key] ? 'on' : ''}" onchange="dtSetFilter('${key}', this.value)"><option value="">${label}: all</option>${vals.map(([v, n]) => `<option value="${esc(v)}" ${_f[key] === v ? 'selected' : ''}>${esc(labeller ? labeller(v) : v === '—' ? 'Unknown' : v)} (${n})</option>`).join('')}</select>`;
+    };
+    const recChip = (r) => `<span class="dt-chip sm ${_f.rec.has(r) ? 'active' : ''}" onclick="dtToggle('rec','${r}')" ${_f.rec.has(r) ? `style="background:${REC_COLOR[r]};border-color:${REC_COLOR[r]}"` : ''}>${r}<b>${cnt((d) => d.recommendation === r && _passes(d, 'rec'))}</b></span>`;
+    const tierChip = (t) => `<span class="dt-chip sm ${_f.tier.has(t) ? 'active' : ''}" onclick="dtToggle('tier','${t}')" ${_f.tier.has(t) ? `style="background:${TIER_COLOR[t]};border-color:${TIER_COLOR[t]}"` : ''}>Tier ${t}<b>${cnt((d) => String(d.opportunity_tier) === t && _passes(d, 'tier'))}</b></span>`;
+    const ttierChip = (t) => `<span class="dt-chip sm ${_f.ttier.has(t) ? 'active' : ''}" onclick="dtToggle('ttier','${t}')" ${_f.ttier.has(t) ? `style="background:${TIER_COLOR[t]};border-color:${TIER_COLOR[t]}"` : ''}>Tier ${t}<b>${cnt((d) => String(_townTier(d)) === t && _passes(d, 'ttier'))}</b></span>`;
+    const sel = (key, label, opts) => `<select class="dt-fsel ${_f[key] ? 'on' : ''}" onchange="dtSetFilter('${key}', this.value)"><option value="">${label}</option>${opts.map(([v, l]) => `<option value="${v}" ${_f[key] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const n = _activeFilters();
+    el.innerHTML = `
+      <div class="dt-fgroup"><span class="dt-flabel">Recommendation</span>${['Pursue', 'Review', 'Pass'].map(recChip).join('')}</div>
+      <div class="dt-fgroup"><span class="dt-flabel" title="Area score: distance-weighted average of the 10 nearest researched towns">Opportunity tier</span>${['1', '2', '3', '4'].map(tierChip).join('')}</div>
+      <div class="dt-fgroup"><span class="dt-flabel" title="The matched town's own Market Research tier, in the deal's view (office or residential)">Town tier</span>${['1', '2', '3', '4'].map(ttierChip).join('')}</div>
+      <div class="dt-fgroup">
+        ${optList('metro', 'Metro', (d) => d.metro)}
+        ${optList('state', 'State', (d) => d.state)}
+        ${optList('asset', 'Asset type', (d) => d.asset_type, (v) => (v === '—' ? 'Unknown' : v.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())))}
+        ${sel('price', 'Price: any', Object.entries(PRICE_BANDS).map(([k, v]) => [k, v[0]]))}
+        ${sel('days', 'Submitted: any time', [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months']])}
+        ${sel('pipe', 'Pipeline: any', [['in', 'In pipeline'], ['out', 'Not in pipeline']])}
+        ${n ? `<button class="dt-clear" onclick="dtClearFilters()">✕ Clear filters (${n})</button>` : ''}
+      </div>`;
+  }
   // Search box: every word must appear somewhere in the deal's text fields.
   function _matches(d) {
     const words = _q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -191,7 +257,7 @@
   }
   function _filtered() {
     let rows = _filter === 'all' ? _deals.slice() : _deals.filter((d) => d.status === _filter);
-    rows = rows.filter(_matches);
+    rows = rows.filter((d) => _matches(d) && _passes(d));
     const k = _sort.key, dir = _sort.dir === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
       let x = a[k], y = b[k];
@@ -253,17 +319,18 @@
 
     root.innerHTML = head + `
       <div class="dt-kpis">
-        <div class="dt-kpi"><div class="v">${_deals.length}</div><div class="l">Deals logged</div></div>
-        <div class="dt-kpi"><div class="v">${thirty}</div><div class="l">Last 30 days</div></div>
-        <div class="dt-kpi"><div class="v" style="color:#059669">${pursue}</div><div class="l">Recommended pursue</div></div>
-        <div class="dt-kpi"><div class="v">${counts.pursuing}</div><div class="l">Actively pursuing</div></div>
-        <div class="dt-kpi"><div class="v">${avg}</div><div class="l">Avg. opportunity score</div></div>
+        <div class="dt-kpi click ${!_activeFilters() ? 'on' : ''}" onclick="dtKpi('all')" title="Show all deals"><div class="v">${_deals.length}</div><div class="l">Deals logged</div></div>
+        <div class="dt-kpi click ${_f.days === '30' ? 'on' : ''}" onclick="dtKpi('30d')" title="Filter: submitted in the last 30 days"><div class="v">${thirty}</div><div class="l">Last 30 days</div></div>
+        <div class="dt-kpi click ${_f.rec.size === 1 && _f.rec.has('Pursue') ? 'on' : ''}" onclick="dtKpi('pursue')" title="Filter: recommendation = Pursue"><div class="v" style="color:#059669">${pursue}</div><div class="l">Recommended pursue</div></div>
+        <div class="dt-kpi click ${_filter === 'pursuing' ? 'on' : ''}" onclick="dtKpi('pursuing')" title="Filter: status = Pursuing"><div class="v">${counts.pursuing}</div><div class="l">Actively pursuing</div></div>
+        <div class="dt-kpi click ${_sort.key === 'opportunity_score' ? 'on' : ''}" onclick="dtKpi('score')" title="Sort by opportunity score, highest first"><div class="v">${avg}</div><div class="l">Avg. opportunity score</div></div>
       </div>
       <div class="dt-chips">
         <span class="dt-chip ${_filter === 'all' ? 'active' : ''}" onclick="dtFilter('all')">All<b>${counts.all}</b></span>
         ${STATUSES.map((s) => `<span class="dt-chip ${_filter === s ? 'active' : ''}" onclick="dtFilter('${s}')">${STATUS_LABEL[s]}<b>${counts[s]}</b></span>`).join('')}
         ${search}
       </div>
+      <div class="dt-filters" id="dtFilterBar"></div>
       <div id="dtTableWrap"></div>
     `;
     _renderTable();
@@ -291,10 +358,11 @@
             <td>${fmtDate(d.created_at)}<div class="dt-sub">${esc(d.submitted_by_name || d.submitted_by || d.source || '')}</div></td>
             <td>${statusSel(d)}</td>
           </tr>`).join('')}</tbody>
-      </table>` : `<div class="dt-empty">${_q.trim() ? 'No deals match “' + esc(_q.trim()) + '”' + (_filter === 'all' ? '' : ' with status "' + STATUS_LABEL[_filter] + '"') + '.' : 'No deals ' + (_filter === 'all' ? 'logged yet' : 'with status "' + STATUS_LABEL[_filter] + '"') + '.<br><br>Forward a deal email to <b>aiassistant@firstmilecap.com</b> or click <b>+ Log Deal</b>.'}</div>`}
+      </table>` : `<div class="dt-empty">${_activeFilters() && !(_filter !== 'all' && _activeFilters() === 1) ? 'No deals match the current filters' + (_q.trim() ? ' and “' + esc(_q.trim()) + '”' : '') + '. <a href="javascript:dtClearFilters()">Clear filters</a>' : _q.trim() ? 'No deals match “' + esc(_q.trim()) + '”' + (_filter === 'all' ? '' : ' with status "' + STATUS_LABEL[_filter] + '"') + '.' : 'No deals ' + (_filter === 'all' ? 'logged yet' : 'with status "' + STATUS_LABEL[_filter] + '"') + '.<br><br>Forward a deal email to <b>aiassistant@firstmilecap.com</b> or click <b>+ Log Deal</b>.'}</div>`}
     `;
     const cnt = document.getElementById('dtSearchCount');
-    if (cnt) cnt.textContent = _q.trim() ? rows.length + ' match' + (rows.length === 1 ? '' : 'es') : '';
+    if (cnt) cnt.textContent = _activeFilters() ? rows.length + ' of ' + _deals.length + ' deals' : '';
+    _renderFilters();
   }
 
   // ── Detail view ──────────────────────────────────────────
@@ -635,6 +703,17 @@
   window.dtSearch = (v) => { _q = v || ''; _tab === 'pipeline' ? _renderBoard() : _renderTable(); };
   window.dtTab = (t) => { _tab = t === 'pipeline' ? 'pipeline' : 'deals'; if (_tab === 'pipeline') _loadUsers().then(() => { if (_tab === 'pipeline' && !_current) _renderBoard(); }); _renderList(); };
   window.dtShortlist = _shortlist;
+  window.dtToggle = (k, v) => { _f[k].has(v) ? _f[k].delete(v) : _f[k].add(v); _renderList(); };
+  window.dtSetFilter = (k, v) => { _f[k] = v || ''; _renderList(); };
+  window.dtClearFilters = () => { _f = _F0(); _filter = 'all'; _q = ''; _renderList(); };
+  window.dtKpi = (k) => {
+    if (k === 'all') { _f = _F0(); _filter = 'all'; _q = ''; }
+    else if (k === '30d') _f.days = _f.days === '30' ? '' : '30';
+    else if (k === 'pursue') { const on = _f.rec.size === 1 && _f.rec.has('Pursue'); _f.rec = new Set(on ? [] : ['Pursue']); }
+    else if (k === 'pursuing') _filter = _filter === 'pursuing' ? 'all' : 'pursuing';
+    else if (k === 'score') _sort = { key: 'opportunity_score', dir: 'desc' };
+    _renderList();
+  };
   window.dtSetStage = _setStage;
   window.dtPipeField = _pipeField;
   window.dtSort = (k) => { if (_sort.key === k) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc'; else _sort = { key: k, dir: k === 'deal_name' || k === 'market_name' || k === 'asset_type' ? 'asc' : 'desc' }; _renderTable(); };
