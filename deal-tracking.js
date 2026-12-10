@@ -18,7 +18,7 @@
   let _filter = 'all';
   let _q = '';
   // List filters (Deal Tracking tab), Market Research style. Sets = multi-select chips.
-  const _F0 = () => ({ rec: new Set(), tier: new Set(), ttier: new Set(), metro: '', state: '', asset: '', price: '', days: '', pipe: '' });
+  const _F0 = () => ({ rec: new Set(), tier: new Set(), ttier: new Set(), asset: new Set(), metro: '', state: '', price: '', days: '', pipe: '' });
   let _f = _F0();
   const PRICE_BANDS = { lt25: ['Under $25M', 0, 25e6], m25: ['$25M – $75M', 25e6, 75e6], m75: ['$75M – $150M', 75e6, 150e6], gt150: ['$150M+', 150e6, Infinity], none: ['No price', null, null] };
   let _tab = 'deals';            // 'deals' | 'pipeline'
@@ -71,6 +71,11 @@
       #dtRoot .dt-fsel { border:1px solid #e2e8f0; background:#fff; border-radius:8px; padding:5px 8px; font-size:12.5px; color:#334155; font-family:inherit; max-width:200px; }
       #dtRoot .dt-fsel.on { border-color:#0ea5e9; color:#0369a1; font-weight:600; background:#f0f9ff; }
       #dtRoot .dt-clear { background:none; border:none; color:#b91c1c; font-size:12.5px; font-weight:600; cursor:pointer; padding:4px 6px; font-family:inherit; }
+      #dtRoot .dt-email { border:1px solid #e2e8f0; border-radius:10px; background:#fff; margin-top:10px; overflow:hidden; }
+      #dtRoot .dt-email-head { padding:12px 16px; border-bottom:1px solid #e2e8f0; background:#f8fafc; font-size:13.5px; line-height:1.6; }
+      #dtRoot .dt-email-subj { font-size:16px; font-weight:700; margin-bottom:4px; }
+      #dtRoot .dt-email iframe { display:block; width:100%; height:480px; border:0; background:#fff; }
+      #dtRoot .dt-email-text { white-space:pre-wrap; font:14px/1.55 -apple-system,Segoe UI,sans-serif; margin:0; padding:14px 16px; background:#fff; border:0; }
       #dtRoot .dt-tabs { display:flex; gap:4px; border-bottom:1px solid #e2e8f0; margin:16px 0 16px; }
       #dtRoot .dt-tab { background:none; border:none; border-bottom:2px solid transparent; padding:9px 14px; font-size:14px; font-weight:600; color:#64748b; cursor:pointer; margin-bottom:-1px; font-family:inherit; }
       #dtRoot .dt-tab.active { color:#0f172a; border-bottom-color:#0ea5e9; }
@@ -203,7 +208,7 @@
     if (skip !== 'ttier' && f.ttier.size && !f.ttier.has(String(_townTier(d) || '—'))) return false;
     if (f.metro && (d.metro || '—') !== f.metro) return false;
     if (f.state && (d.state || '—') !== f.state) return false;
-    if (f.asset && (d.asset_type || '—') !== f.asset) return false;
+    if (skip !== 'asset' && f.asset.size && !f.asset.has(d.asset_type || '—')) return false;
     if (f.price) {
       const b = PRICE_BANDS[f.price], p = Number(d.asking_price);
       if (f.price === 'none') { if (d.asking_price != null && p > 0) return false; }
@@ -214,7 +219,7 @@
     if (f.pipe === 'out' && d.pipeline_stage) return false;
     return true;
   }
-  const _activeFilters = () => _f.rec.size + _f.tier.size + _f.ttier.size + ['metro', 'state', 'asset', 'price', 'days', 'pipe'].filter((k) => _f[k]).length + (_filter !== 'all' ? 1 : 0) + (_q.trim() ? 1 : 0);
+  const _activeFilters = () => _f.rec.size + _f.tier.size + _f.ttier.size + _f.asset.size + ['metro', 'state', 'price', 'days', 'pipe'].filter((k) => _f[k]).length + (_filter !== 'all' ? 1 : 0) + (_q.trim() ? 1 : 0);
   function _renderFilters() {
     const el = document.getElementById('dtFilterBar'); if (!el) return;
     const base = _deals.filter((d) => (_filter === 'all' || d.status === _filter) && _matches(d));
@@ -229,16 +234,19 @@
     const recChip = (r) => `<span class="dt-chip sm ${_f.rec.has(r) ? 'active' : ''}" onclick="dtToggle('rec','${r}')" ${_f.rec.has(r) ? `style="background:${REC_COLOR[r]};border-color:${REC_COLOR[r]}"` : ''}>${r}<b>${cnt((d) => d.recommendation === r && _passes(d, 'rec'))}</b></span>`;
     const tierChip = (t) => `<span class="dt-chip sm ${_f.tier.has(t) ? 'active' : ''}" onclick="dtToggle('tier','${t}')" ${_f.tier.has(t) ? `style="background:${TIER_COLOR[t]};border-color:${TIER_COLOR[t]}"` : ''}>Tier ${t}<b>${cnt((d) => String(d.opportunity_tier) === t && _passes(d, 'tier'))}</b></span>`;
     const ttierChip = (t) => `<span class="dt-chip sm ${_f.ttier.has(t) ? 'active' : ''}" onclick="dtToggle('ttier','${t}')" ${_f.ttier.has(t) ? `style="background:${TIER_COLOR[t]};border-color:${TIER_COLOR[t]}"` : ''}>Tier ${t}<b>${cnt((d) => String(_townTier(d)) === t && _passes(d, 'ttier'))}</b></span>`;
+    const assetLabel = (v) => (v === '—' ? 'Unknown' : v.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()));
+    const assetVals = [...new Set(_deals.map((d) => d.asset_type || '—'))].sort((a, b) => (a === '—') - (b === '—') || _deals.filter((d) => (d.asset_type || '—') === b).length - _deals.filter((d) => (d.asset_type || '—') === a).length);
+    const assetChip = (v) => `<span class="dt-chip sm ${_f.asset.has(v) ? 'active' : ''}" onclick="dtToggle('asset','${esc(v)}')">${esc(assetLabel(v))}<b>${cnt((d) => (d.asset_type || '—') === v && _passes(d, 'asset'))}</b></span>`;
     const sel = (key, label, opts) => `<select class="dt-fsel ${_f[key] ? 'on' : ''}" onchange="dtSetFilter('${key}', this.value)"><option value="">${label}</option>${opts.map(([v, l]) => `<option value="${v}" ${_f[key] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const n = _activeFilters();
     el.innerHTML = `
       <div class="dt-fgroup"><span class="dt-flabel">Recommendation</span>${['Pursue', 'Review', 'Pass'].map(recChip).join('')}</div>
+      <div class="dt-fgroup"><span class="dt-flabel">Asset class</span>${assetVals.map(assetChip).join('')}</div>
       <div class="dt-fgroup"><span class="dt-flabel" title="Area score: distance-weighted average of the 10 nearest researched towns">Opportunity tier</span>${['1', '2', '3', '4'].map(tierChip).join('')}</div>
       <div class="dt-fgroup"><span class="dt-flabel" title="The matched town's own Market Research tier, in the deal's view (office or residential)">Town tier</span>${['1', '2', '3', '4'].map(ttierChip).join('')}</div>
       <div class="dt-fgroup">
         ${optList('metro', 'Metro', (d) => d.metro)}
         ${optList('state', 'State', (d) => d.state)}
-        ${optList('asset', 'Asset type', (d) => d.asset_type, (v) => (v === '—' ? 'Unknown' : v.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())))}
         ${sel('price', 'Price: any', Object.entries(PRICE_BANDS).map(([k, v]) => [k, v[0]]))}
         ${sel('days', 'Submitted: any time', [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months']])}
         ${sel('pipe', 'Pipeline: any', [['in', 'In pipeline'], ['out', 'Not in pipeline']])}
@@ -439,7 +447,7 @@
     const box = document.getElementById('dtSource'); if (!box) return;
     let em = null;
     if (d.source_email_id) {
-      try { em = (await window.supaFetch('emails', `?select=id,from_address,from_name,subject,received_at,body_html,body_text&id=eq.${encodeURIComponent(d.source_email_id)}&limit=1`))[0] || null; }
+      try { em = (await window.supaFetch('emails', `?select=id,from_address,from_name,to_addresses,cc_addresses,subject,received_at,has_attachments,body_html,body_text&id=eq.${encodeURIComponent(d.source_email_id)}&limit=1`))[0] || null; }
       catch (e) { /* fall through to raw text */ }
     }
     if (!_current || _current.id !== d.id) return;
@@ -461,15 +469,39 @@
             : `<div class="dt-meta">No deal-room or listing link in the email${em ? '' : ' (original email not found)'}${primary ? ' — ask the broker for the OM / CA.' : '.'}</div>`}
         </div>
       </div>
-      ${em ? `<details class="dt-raw" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Original broker email <span class="dt-meta" style="font-weight:400">· ${esc(em.from_name || em.from_address || '')} · ${fmtDate(em.received_at)} · ${esc(em.subject || '')}</span></summary>
-        <iframe id="dtSrcFrame" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" style="width:100%;height:640px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;margin-top:8px"></iframe>
-      </details>` : ''}`;
-    if (em) {
-      const f = document.getElementById('dtSrcFrame');
-      const body = em.body_html || `<pre style="white-space:pre-wrap;font:13px/1.5 -apple-system,sans-serif">${esc(em.body_text || '')}</pre>`;
-      // sandbox: no scripts, links open in a new tab
-      f.srcdoc = `<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{margin:12px;font-family:-apple-system,Segoe UI,sans-serif;}img{max-width:100%;height:auto}</style>${body}`;
-    }
+      `;
+    if (em) _renderEmail(em);
+  }
+
+  // "Original submission" as the email looked: header block + the HTML body in a sandboxed iframe
+  // (no scripts; allow-same-origin only so we can size the frame to its content).
+  function _renderEmail(em) {
+    const box = document.getElementById('dtOrig'); if (!box) return;
+    const ppl = (arr) => (Array.isArray(arr) ? arr : []).map((p) => (p && (p.name || p.email) ? `${esc(p.name || '')}${p.email ? ` <span class="dt-meta">&lt;${esc(p.email)}&gt;</span>` : ''}` : '')).filter(Boolean).join(', ');
+    const when = em.received_at ? new Date(em.received_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    box.innerHTML = `
+      <div class="dt-email">
+        <div class="dt-email-head">
+          <div class="dt-email-subj">${esc(em.subject || '(no subject)')}</div>
+          <div><b>${esc(em.from_name || em.from_address || '')}</b>${em.from_address ? ` <span class="dt-meta">&lt;${esc(em.from_address)}&gt;</span>` : ''}<span class="dt-meta" style="float:right">${esc(when)}</span></div>
+          ${ppl(em.to_addresses) ? `<div class="dt-meta">To: ${ppl(em.to_addresses)}</div>` : ''}
+          ${ppl(em.cc_addresses) ? `<div class="dt-meta">Cc: ${ppl(em.cc_addresses)}</div>` : ''}
+          ${em.has_attachments ? `<div class="dt-meta">📎 This email had attachments. They aren't stored on the portal; open the email in the aiassistant@ mailbox to get them.</div>` : ''}
+        </div>
+        <iframe id="dtSrcFrame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="Original email"></iframe>
+      </div>`;
+    const f = document.getElementById('dtSrcFrame');
+    const body = em.body_html || `<pre style="white-space:pre-wrap;font:14px/1.5 -apple-system,sans-serif">${esc(em.body_text || '')}</pre>`;
+    f.addEventListener('load', () => {
+      try { const h = f.contentDocument.documentElement.scrollHeight; f.style.height = Math.min(Math.max(h + 8, 160), 1400) + 'px'; } catch (e) { /* keep default height */ }
+    });
+    f.srcdoc = `<!doctype html><meta charset="utf-8"><base target="_blank"><style>html,body{margin:0}body{padding:14px 16px;font:14px/1.5 -apple-system,Segoe UI,Calibri,sans-serif;color:#1e293b;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style>${body}`;
+  }
+  // Manually logged deals (no email): show the pasted text readably — decode entities, restore line breaks.
+  function _readableText(t) {
+    const div = document.createElement('textarea'); div.innerHTML = String(t || ''); let s = div.value.replace(/\u00a0/g, ' ');
+    if (!/\n/.test(s)) s = s.replace(/\s+(From|Sent|Date|To|Cc|Subject):\s/g, '\n$1: ').replace(/(Subject: [^\n]{0,200}?)\s{2,}/, '$1\n\n');
+    return s.replace(/[ \t]+/g, ' ').trim();
   }
 
   function _renderDetail() {
@@ -511,7 +543,10 @@
         <div style="border:1px solid #e2e8f0;border-left:4px solid #0ea5e9;border-radius:8px;padding:10px 14px;background:#f8fafc;font-size:14px">${d.broker_reply_draft || '<i>no draft</i>'}</div>
         ${Array.isArray(d.broker_reply_log) && d.broker_reply_log.length ? `<div style="font-size:12.5px;color:#64748b;margin-top:8px">${d.broker_reply_log.map((l) => `${fmtDate(l.at)} · ${esc(l.event)}${l.by ? ' · ' + esc(l.by) : ''}${l.note ? ' — ' + esc(String(l.note).slice(0, 160)) : ''}`).join('<br>')}</div>` : ''}
       </details>` : ''}
-      <details class="dt-raw"><summary style="cursor:pointer;font-weight:600">Original submission</summary><pre>${esc(d.raw_text || '(none)')}</pre></details>
+      <details class="dt-raw" open><summary style="cursor:pointer;font-weight:600">Original submission</summary>
+        <div id="dtOrig"><div class="dt-email"><pre class="dt-email-text">${esc(_readableText(d.raw_text) || '(none)')}</pre></div></div>
+        ${d.raw_text ? `<details style="margin-top:8px"><summary class="dt-meta" style="cursor:pointer">Text the AI read</summary><pre>${esc(_readableText(d.raw_text))}</pre></details>` : ''}
+      </details>
       <details class="dt-raw"><summary style="cursor:pointer;font-weight:600">Extracted facts (JSON)</summary><pre>${esc(JSON.stringify(d.extracted || {}, null, 2))}</pre></details>
     `;
     _loadSource(d);
