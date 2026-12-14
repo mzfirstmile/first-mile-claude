@@ -51,15 +51,49 @@ function scorePopGrowth(pct: number): number {
   return roundTo(((20 - pct) / 12) * 100, 1);
 }
 
+// County-equivalent markets (e.g. the NYC boroughs) store a 5-digit county
+// geoid (state+county) in census_place_geoid instead of a 7-digit place geoid,
+// so the two can never collide. For states that have one, the same ACS query is
+// also run with for=county:* and its rows are appended under the "place" column.
+const COUNTY_STATES = new Set<string>();
+function noteCountyMarkets(markets: any[]) {
+  for (const m of markets || []) {
+    const g = String(m?.census_place_geoid || "");
+    if (/^\d{5}$/.test(g)) COUNTY_STATES.add(g.slice(0, 2));
+  }
+}
+async function fetchAcsRows(url: string, stateFips: string): Promise<any[][] | null> {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const json = await r.json();
+  if (!Array.isArray(json) || json.length < 2) return null;
+  if (!COUNTY_STATES.has(stateFips) || !url.includes("for=place:*")) return json;
+  try {
+    const rc = await fetch(url.replace("for=place:*", "for=county:*"));
+    if (rc.ok) {
+      const cj = await rc.json();
+      if (Array.isArray(cj) && cj.length > 1) {
+        const ch: string[] = cj[0];
+        const iCounty = ch.indexOf("county");
+        const hdr: string[] = json[0];
+        for (const row of cj.slice(1)) {
+          json.push(hdr.map((h) => (h === "place" ? row[iCounty] : row[ch.indexOf(h)])));
+        }
+      }
+    }
+  } catch (e) {
+    console.error("county ACS", stateFips, String(e).slice(0, 200));
+  }
+  return json;
+}
+
 async function fetchAcs(stateFips: string, varList: string, key: string, year = "2022"): Promise<any[][] | null> {
   const url =
     `https://api.census.gov/data/${year}/acs/acs5?get=NAME,${varList}` +
     `&for=place:*&in=state:${stateFips}` +
     (key ? `&key=${key}` : "");
   try {
-    const r = await fetch(url);
-    if (!r.ok) return null;
-    return await r.json();
+    return await fetchAcsRows(url, stateFips);
   } catch (e) {
     console.error(`ACS ${year} ${stateFips}:`, String(e).slice(0, 200));
     return null;
@@ -96,6 +130,8 @@ serve(async (req: Request) => {
     return new Response(JSON.stringify({ ok: true, done: true, processed: 0 }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
+
+  noteCountyMarkets(markets as any[]);
 
   // Look up the 3 criterion IDs
   const { data: crits } = await supa

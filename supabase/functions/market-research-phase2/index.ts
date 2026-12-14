@@ -89,22 +89,59 @@ function scoreTargetMin(value: number | null, targetMin: number): number {
   return roundTo(Math.min(MAX_SCORE, (value / targetMin) * MAX_SCORE), 1);
 }
 
+// County-equivalent markets (e.g. the NYC boroughs) store a 5-digit county
+// geoid (state+county) in census_place_geoid instead of a 7-digit place geoid,
+// so the two can never collide. For states that have one, the same ACS query is
+// also run with for=county:* and its rows are appended under the "place" column.
+const COUNTY_STATES = new Set<string>();
+function noteCountyMarkets(markets: any[]) {
+  for (const m of markets || []) {
+    const g = String(m?.census_place_geoid || "");
+    if (/^\d{5}$/.test(g)) COUNTY_STATES.add(g.slice(0, 2));
+  }
+}
+async function fetchAcsRows(url: string, stateFips: string): Promise<any[][] | null> {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const json = await r.json();
+  if (!Array.isArray(json) || json.length < 2) return null;
+  if (!COUNTY_STATES.has(stateFips) || !url.includes("for=place:*")) return json;
+  try {
+    const rc = await fetch(url.replace("for=place:*", "for=county:*"));
+    if (rc.ok) {
+      const cj = await rc.json();
+      if (Array.isArray(cj) && cj.length > 1) {
+        const ch: string[] = cj[0];
+        const iCounty = ch.indexOf("county");
+        const hdr: string[] = json[0];
+        for (const row of cj.slice(1)) {
+          json.push(hdr.map((h) => (h === "place" ? row[iCounty] : row[ch.indexOf(h)])));
+        }
+      }
+    }
+  } catch (e) {
+    console.error("county ACS", stateFips, String(e).slice(0, 200));
+  }
+  return json;
+}
+
 async function fetchCensusForState(stateFips: string): Promise<Map<string, any> | null> {
   const censusKey = Deno.env.get("CENSUS_API_KEY") || "";
   const keyParam = censusKey ? `&key=${censusKey}` : "";
   const url =
     `https://api.census.gov/data/2022/acs/acs5` +
-    `?get=NAME,B19001_001E,B19001_017E,B15003_001E,B15003_022E,B15003_023E,B15003_024E,B15003_025E` +
+    `?get=NAME,B01003_001E,B19013_001E,B25077_001E,B19001_001E,B19001_017E,B15003_001E,B15003_022E,B15003_023E,B15003_024E,B15003_025E` +
     `&for=place:*&in=state:${stateFips}${keyParam}`;
   try {
-    const r = await fetch(url);
-    if (!r.ok) {
-      console.error(`Census ${stateFips}: HTTP ${r.status}`);
+    const json = await fetchAcsRows(url, stateFips);
+    if (!json) {
+      console.error(`Census ${stateFips}: no data`);
       return null;
     }
-    const json = await r.json();
-    if (!Array.isArray(json) || json.length < 2) return null;
     const header = json[0];
+    const iPop = header.indexOf("B01003_001E");
+    const iMhi = header.indexOf("B19013_001E");
+    const iMhv = header.indexOf("B25077_001E");
     const iState = header.indexOf("state");
     const iPlace = header.indexOf("place");
     const iHhTot = header.indexOf("B19001_001E");
@@ -118,7 +155,11 @@ async function fetchCensusForState(stateFips: string): Promise<Map<string, any> 
     for (let i = 1; i < json.length; i++) {
       const row = json[i];
       const geoid = String(row[iState]) + String(row[iPlace]);
+      const num = (v: any) => { const n = parseInt(v); return Number.isFinite(n) && n > 0 ? n : null; };
       m.set(geoid, {
+        pop: num(row[iPop]),
+        mhi: num(row[iMhi]),
+        mhv: num(row[iMhv]),
         hh_total: parseInt(row[iHhTot]) || 0,
         hh_200k: parseInt(row[iHh200]) || 0,
         edu_total: parseInt(row[iEduTot]) || 0,
@@ -192,6 +233,7 @@ serve(async (req) => {
   }
 
   // 3. Fetch ACS per unique state
+  noteCountyMarkets(markets as any[]);
   const uniqueStates = [...new Set(markets.map((m: any) => m.state))].filter(Boolean);
   const acsByState = new Map<string, Map<string, any>>();
   await Promise.all(
@@ -254,11 +296,20 @@ serve(async (req) => {
   // 5. Score each market
   const scoresToInsert: any[] = [];
   const marketUpdates: { id: string; score: number; tier: number }[] = [];
+  const countyFacts = new Map<string, Record<string, number | null>>();
   const failures: { id: string; reason: string }[] = [];
 
   for (const m of markets as Market[]) {
     const stateAcs = acsByState.get(m.state);
     const acs = stateAcs?.get(m.census_place_geoid || "");
+    // County-equivalent markets have no Phase 1 place row: take population /
+    // median HHI / median home value from the county ACS row and save them.
+    if (acs && /^\d{5}$/.test(m.census_place_geoid || "")) {
+      m.population = acs.pop ?? m.population;
+      m.median_household_income = acs.mhi ?? m.median_household_income;
+      m.median_home_value = acs.mhv ?? m.median_home_value;
+      countyFacts.set(m.id, { population: m.population, median_household_income: m.median_household_income, median_home_value: m.median_home_value });
+    }
 
     const rows: { name: string; vn: number | null; vt: string | null; src: string }[] = [];
 
@@ -407,7 +458,7 @@ serve(async (req) => {
   for (const u of marketUpdates) {
     const { error } = await supa
       .from("market_research_markets")
-      .update({ score: u.score, tier: u.tier, phase2_ran_at: nowIso })
+      .update({ score: u.score, tier: u.tier, phase2_ran_at: nowIso, ...(countyFacts.get(u.id) || {}) })
       .eq("id", u.id);
     if (!error) updated += 1;
   }

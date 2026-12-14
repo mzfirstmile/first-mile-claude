@@ -169,7 +169,31 @@ async function fetchPlaces(year: string, dataset: string, vars: string[], fips: 
       return isFinite(n) && n > -1000 ? n : NaN;
     }));
   }
+  // County-equivalent markets (NYC boroughs) store a 5-digit state+county
+  // geoid — fetch county rows for states that have one.
+  if (COUNTY_STATES.has(fips)) {
+    const crows = await fetchJson(url.replace("for=place:*", "for=county:*"));
+    if (Array.isArray(crows) && crows.length > 1) {
+      const ch: string[] = crows[0];
+      const iS = ch.indexOf("state"), iC = ch.indexOf("county");
+      const cidx = vars.map((v) => ch.indexOf(v));
+      for (const row of crows.slice(1)) {
+        out.set(String(row[iS]).padStart(2, "0") + String(row[iC]).padStart(3, "0"), cidx.map((j) => {
+          const n = parseFloat(row[j]);
+          return isFinite(n) && n > -1000 ? n : NaN;
+        }));
+      }
+    }
+  }
   return out;
+}
+
+const COUNTY_STATES = new Set<string>();
+function noteCountyMarkets(markets: any[]) {
+  for (const m of markets || []) {
+    const g = String(m?.census_place_geoid || "");
+    if (/^\d{5}$/.test(g)) COUNTY_STATES.add(g.slice(0, 2));
+  }
 }
 
 serve(async (req: Request) => {
@@ -246,6 +270,7 @@ serve(async (req: Request) => {
     }
   }
   if (markets.length === 0) return json({ ok: true, done: true, processed: 0, states_done: [] });
+  noteCountyMarkets(markets);
 
   // Resolve ACS variable ids (metadata is small — one fetch per table/year)
   const [r22, r17, b22] = await Promise.all([resolveS0804(year), resolveS0804(baseYear), resolveB08301(year)]);

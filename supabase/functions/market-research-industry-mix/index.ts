@@ -52,14 +52,48 @@ function roundTo(n: number, d: number): number {
   return Math.round(n * f) / f;
 }
 
+// County-equivalent markets (e.g. the NYC boroughs) store a 5-digit county
+// geoid (state+county) in census_place_geoid instead of a 7-digit place geoid,
+// so the two can never collide. For states that have one, the same ACS query is
+// also run with for=county:* and its rows are appended under the "place" column.
+const COUNTY_STATES = new Set<string>();
+function noteCountyMarkets(markets: any[]) {
+  for (const m of markets || []) {
+    const g = String(m?.census_place_geoid || "");
+    if (/^\d{5}$/.test(g)) COUNTY_STATES.add(g.slice(0, 2));
+  }
+}
+async function fetchAcsRows(url: string, stateFips: string): Promise<any[][] | null> {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const json = await r.json();
+  if (!Array.isArray(json) || json.length < 2) return null;
+  if (!COUNTY_STATES.has(stateFips) || !url.includes("for=place:*")) return json;
+  try {
+    const rc = await fetch(url.replace("for=place:*", "for=county:*"));
+    if (rc.ok) {
+      const cj = await rc.json();
+      if (Array.isArray(cj) && cj.length > 1) {
+        const ch: string[] = cj[0];
+        const iCounty = ch.indexOf("county");
+        const hdr: string[] = json[0];
+        for (const row of cj.slice(1)) {
+          json.push(hdr.map((h) => (h === "place" ? row[iCounty] : row[ch.indexOf(h)])));
+        }
+      }
+    }
+  } catch (e) {
+    console.error("county ACS", stateFips, String(e).slice(0, 200));
+  }
+  return json;
+}
+
 async function fetchAcs(stateFips: string, key: string): Promise<Map<string, any> | null> {
   const url = `https://api.census.gov/data/2022/acs/acs5?get=NAME,${ALL_VARS}` +
               `&for=place:*&in=state:${stateFips}` + (key ? `&key=${key}` : "");
   try {
-    const r = await fetch(url);
-    if (!r.ok) return null;
-    const json = await r.json();
-    if (!Array.isArray(json) || json.length < 2) return null;
+    const json = await fetchAcsRows(url, stateFips);
+    if (!json) return null;
     const header = json[0];
     const iState = header.indexOf("state");
     const iPlace = header.indexOf("place");
@@ -117,6 +151,7 @@ serve(async (req: Request) => {
   const cOffice = critByName.get("% of market that is Office");
   const cRetail = critByName.get("% of market that is Retail");
 
+  noteCountyMarkets(markets as any[]);
   // Fetch ACS per state
   const states = [...new Set(markets.map((m: any) => m.state))];
   const acsByState = new Map<string, Map<string, any>>();

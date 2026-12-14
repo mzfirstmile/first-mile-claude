@@ -146,7 +146,16 @@ def load_area_geoinfo(st, year=2023):
             continue
         rows = json.loads(blob)
         h = rows[0]; ia, ist, ipl = h.index("AREALAND"), h.index("state"), h.index("place")
-        return {r[ist].zfill(2) + r[ipl].zfill(5): int(r[ia]) / 2_589_988.11 for r in rows[1:] if r[ia] and r[ia].isdigit()}
+        out = {r[ist].zfill(2) + r[ipl].zfill(5): int(r[ia]) / 2_589_988.11 for r in rows[1:] if r[ia] and r[ia].isdigit()}
+        # counties too (5-digit keys) for county-equivalent markets like the NYC boroughs
+        try:
+            cb = fetch(f"https://api.census.gov/data/{y}/geoinfo?get=AREALAND&for=county:*&in=state:{fips}&key={key}")
+            if cb:
+                cr = json.loads(cb); ch = cr[0]; ca, cs, cc = ch.index("AREALAND"), ch.index("state"), ch.index("county")
+                out.update({r[cs].zfill(2) + r[cc].zfill(3): int(r[ca]) / 2_589_988.11 for r in cr[1:] if r[ca] and r[ca].isdigit()})
+        except Exception as e:
+            print(f"  {st}: county geoinfo {y} failed: {e}", flush=True)
+        return out
     return {}
 
 
@@ -171,11 +180,14 @@ def agg_state(st, geoids, year, base_year):
     if not xw:
         print(f"  {st.upper()}: no crosswalk", flush=True)
         return {}
+    # A block can count toward a place AND a county-equivalent market (NYC
+    # boroughs carry a 5-digit state+county geoid), so map block → [geoids].
     blk2plc = {}
     for row in gz_rows(xw):
-        plc = row.get("stplc") or ""
-        if plc in want:
-            blk2plc[row["tabblk2020"]] = plc
+        blk = row["tabblk2020"]
+        hits = [g for g in ((row.get("stplc") or ""), blk[:5]) if g in want]
+        if hits:
+            blk2plc[blk] = hits
     print(f"  {st.upper()}: {len(blk2plc):,} blocks in {len(want)} target places", flush=True)
 
     out = defaultdict(lambda: {"jobs": 0, "office": 0, "hi_office": 0, "base_office": None, "res_workers": 0})
@@ -188,17 +200,18 @@ def agg_state(st, geoids, year, base_year):
             return
         years[f"wac_{seg}_{y}"] = yy
         for row in gz_rows(blob):
-            plc = blk2plc.get(row["w_geocode"])
-            if not plc:
+            plcs = blk2plc.get(row["w_geocode"])
+            if not plcs:
                 continue
             off = sum(int(row[c]) for c in OFFICE_COLS)
-            rec = out[plc]
-            if field == "cur":
-                rec["jobs"] += int(row["C000"]); rec["office"] += off
-            elif field == "hi":
-                rec["hi_office"] += off
-            elif field == "base":
-                rec["base_office"] = (rec["base_office"] or 0) + off
+            for plc in plcs:
+                rec = out[plc]
+                if field == "cur":
+                    rec["jobs"] += int(row["C000"]); rec["office"] += off
+                elif field == "hi":
+                    rec["hi_office"] += off
+                elif field == "base":
+                    rec["base_office"] = (rec["base_office"] or 0) + off
 
     run_wac("S000", year, "cur")
     run_wac("SE03", year, "hi")
@@ -207,8 +220,7 @@ def agg_state(st, geoids, year, base_year):
     if blob:
         years[f"rac_{year}"] = yy
         for row in gz_rows(blob):
-            plc = blk2plc.get(row["h_geocode"])
-            if plc:
+            for plc in blk2plc.get(row["h_geocode"]) or ():
                 out[plc]["res_workers"] += int(row["C000"])
     for rec in out.values():
         rec["years"] = years
