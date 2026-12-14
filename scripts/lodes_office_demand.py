@@ -234,6 +234,7 @@ def main():
     ap.add_argument("--base-year", type=int, default=2017)
     ap.add_argument("--phase", default="shortlisted", choices=["shortlisted", "universe", "all"],
                     help="which markets to score (universe = the non-shortlisted Census places)")
+    ap.add_argument("--market-ids", default="", help="comma list of market ids — score only these (any phase)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--recompute", action="store_true", help="run composite recompute + re-rank at the end")
     a = ap.parse_args()
@@ -256,6 +257,9 @@ def main():
         if len(page) < 1000:
             break
         off += 1000
+    if a.market_ids:
+        ids = [x.strip() for x in a.market_ids.split(",") if x.strip()]
+        mk = rest(f"market_research_markets?select=id,name,state,census_place_geoid&id=in.({','.join(ids)})&census_place_geoid=not.is.null")
     by_state = defaultdict(list)
     for m in mk:
         by_state[m["state"]].append(m)

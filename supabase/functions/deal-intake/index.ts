@@ -153,7 +153,9 @@ async function geocodeArcgis(q: string, state?: string): Promise<Geo | null> {
 async function geocodeCity(sb: any, city?: string, state?: string): Promise<Geo | null> {
   if (!city || !state) return null;
   let c = String(city).trim();
-  if (state.toUpperCase() === "NY" && NYC_RE.test(c)) c = "New York";
+  const boro = nycBorough({ city: c, state });
+  if (boro) c = boro;
+  else if (state.toUpperCase() === "NY" && NYC_RE.test(c)) c = "New York";
   const { data } = await sb.from("market_research_markets").select("name,state,latitude,longitude,population")
     .ilike("name", `${c.replace(/[%_]/g, "")}%`).eq("state", state.toUpperCase()).not("latitude", "is", null).limit(10);
   const rows = (data || []).filter((r: any) => townOf(r).toLowerCase() === c.toLowerCase());
@@ -179,7 +181,32 @@ async function geocodeDeal(sb: any, ex: any): Promise<Geo | null> {
   if (nm) { const nq = [nm, ex.state].filter(Boolean).join(", "); const g = (await geocodeArcgis(nq, ex.state)) || (await geocodePhoton(nq, ex.state)); if (g) return { ...g, source: g.source + "_name" }; }
   return null;
 }
-// NYC boroughs / neighborhoods are not universe rows under their own names — map them to New York City
+// NYC boroughs are scored as their own markets since 2026-12-14 ("Manhattan, NY", "Brooklyn, NY",
+// "Queens, NY", "Bronx, NY", "Staten Island, NY" — county-level data). Resolve a deal to its borough
+// from the ZIP (most reliable) or the city / neighbourhood name; postal "New York, NY" = Manhattan.
+const BORO_NAMES: Record<string, RegExp> = {
+  "Brooklyn": /^(brooklyn|kings|williamsburg|dumbo|downtown brooklyn|bushwick|greenpoint|sunset park|red hook|bay ridge|park slope|crown heights|bed-stuy|bedford-stuyvesant|brooklyn heights|cobble hill|boerum hill|fort greene|clinton hill|gowanus|navy yard|industry city|east new york|flatbush|bensonhurst|coney island|sheepshead bay|canarsie)$/i,
+  "Queens": /^(queens|long island city|lic|astoria|flushing|jamaica|ridgewood|forest hills|rego park|sunnyside|woodside|jackson heights|elmhurst|corona|maspeth|bayside|whitestone|college point|kew gardens|fresh meadows|far rockaway|howard beach|ozone park|richmond hill)$/i,
+  "Bronx": /^(bronx|the bronx|mott haven|hunts point|riverdale|fordham|port morris|south bronx|concourse|kingsbridge|pelham bay|parkchester|throgs neck|co-op city)$/i,
+  "Staten Island": /^(staten island|richmond|st\.? george|stapleton|tottenville|new dorp|great kills)$/i,
+  "Manhattan": /^(manhattan|new york|new york city|nyc|harlem|east harlem|midtown|midtown east|midtown west|soho|noho|tribeca|chelsea|financial district|fidi|lower manhattan|hudson yards|flatiron|gramercy|murray hill|upper east side|upper west side|ues|uws|greenwich village|west village|east village|lower east side|les|nomad|kips bay|hell's kitchen|times square|garment district|plaza district|park avenue south|battery park city|chinatown|washington heights|inwood|columbus circle)$/i,
+};
+function nycBorough(ex: any): string | null {
+  if ((ex?.state || "").toUpperCase() !== "NY") return null;
+  const zip = String(ex?.zip || "").match(/\b(\d{5})\b/)?.[1];
+  if (zip) {
+    const p3 = zip.slice(0, 3);
+    if (["100", "101", "102"].includes(p3)) return "Manhattan";
+    if (p3 === "103") return "Staten Island";
+    if (p3 === "104") return "Bronx";
+    if (p3 === "112") return "Brooklyn";
+    if (["111", "113", "114", "116"].includes(p3) || zip === "11004" || zip === "11005") return "Queens"; // other 110xx = Nassau
+  }
+  const c = String(ex?.city || "").trim();
+  for (const [b, re] of Object.entries(BORO_NAMES)) if (re.test(c)) return b;
+  return null;
+}
+// legacy: any NYC place name (used to catch borough / neighbourhood strings)
 const NYC_RE = /^(long island city|lic|astoria|flushing|jamaica|williamsburg|dumbo|downtown brooklyn|bushwick|greenpoint|sunset park|red hook|queens|brooklyn|bronx|the bronx|manhattan|staten island|new york|new york city|nyc|harlem|midtown|soho|tribeca|chelsea|financial district|ridgewood|forest hills|rego park|bay ridge|park slope|crown heights|bed-stuy|bedford-stuyvesant|mott haven|hunts point|riverdale|fordham|st\.? george)$/i;
 
 // ── Area score: distance-weighted average of the nearest researched towns (same method as the
@@ -456,16 +483,18 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
   // 3. market match
   const markets = await loadShortlist(sb);
   let primary: any = null, nearby: any[] = [], distance: number | null = null, ranked: any[] = [];
+  const borough = nycBorough(ex);           // NYC deals match their borough's market
+  const matchCity = borough || ex.city;
   if (geo) {
     ranked = markets.filter((m) => m.latitude != null).map((m) => ({ ...m, miles: distMi(geo.lat, geo.lng, m.latitude, m.longitude) })).sort((a, b) => a.miles - b.miles);
     // prefer exact town-name match within radius, else nearest
-    const named = ex.city ? ranked.find((m) => townOf(m).toLowerCase() === String(ex.city).toLowerCase() && (!ex.state || m.state === ex.state) && m.miles <= NEARBY_RADIUS_MI) : null;
+    const named = matchCity ? ranked.find((m) => townOf(m).toLowerCase() === String(matchCity).toLowerCase() && (!ex.state || m.state === ex.state) && m.miles <= NEARBY_RADIUS_MI) : null;
     primary = named || ranked[0] || null;
     if (primary) distance = primary.miles;
     nearby = ranked.filter((m) => m.id !== primary?.id && m.miles <= NEARBY_RADIUS_MI).slice(0, NEARBY_LIMIT)
       .map((m) => ({ id: m.id, name: m.name, state: m.state, miles: Math.round(m.miles * 10) / 10, score: m.score, tier: m.tier, office_score: m.office_score, office_tier: m.office_tier }));
-  } else if (ex.city) {
-    primary = markets.find((m) => townOf(m).toLowerCase() === String(ex.city).toLowerCase() && (!ex.state || m.state === ex.state)) || null;
+  } else if (matchCity) {
+    primary = markets.find((m) => townOf(m).toLowerCase() === String(matchCity).toLowerCase() && (!ex.state || m.state === ex.state)) || null;
   }
   const cats = primary ? await categoryScores(sb, primary.id) : [];
 
@@ -474,7 +503,9 @@ async function intake(sb: any, opts: { text: string; from?: string; fromName?: s
   // at all (HHI floor) or, if it is (Seattle, DC, SF…), carries a city-wide score that says little
   // about the CBD submarket. Look the deal's own city up in the full universe.
   let cityNote: string | null = null, cityRow: any = null;
-  if (ex.city) {
+  if (borough && primary && townOf(primary) === borough) {
+    cityNote = `${borough}, NY is scored as a whole borough (county-level Census / LODES data plus deep research), not as this asset's specific submarket — ${borough === "Manhattan" ? "Midtown, Hudson Yards, Plaza District, Downtown and Midtown South trade very differently" : "neighbourhoods within the borough vary widely"}. Underwrite submarket vacancy, absorption, transit and tenant base separately.`;
+  } else if (ex.city) {
     const { data: cityRows } = await sb.from("market_research_markets").select("name,state,population,median_household_income,phase")
       .ilike("name", `${String(ex.city).replace(/[%_]/g, "")}%`).eq("state", ex.state || "").limit(5);
     cityRow = (cityRows || []).find((r: any) => townOf(r).toLowerCase() === String(ex.city).toLowerCase()) || null;
