@@ -338,10 +338,24 @@ def main():
     print("written.", flush=True)
 
     if a.recompute:
+        # Same canonical recompute as market-research.js _recomputeAllComposites: 32 uuid-range
+        # buckets (a single full-table UPDATE hits the 3 s anon statement_timeout), only rows whose
+        # score changed, ranks for the shortlist only.
         print("recomputing composites + ranks…", flush=True)
-        sql("""WITH cat_means AS (SELECT s.market_id, c.category_id, AVG(CASE WHEN c.is_active_residential IS NOT FALSE THEN s.value_numeric ELSE NULL END) AS mean_res, AVG(CASE WHEN c.is_active_office IS NOT FALSE THEN s.value_numeric_office ELSE NULL END) AS mean_off FROM market_research_scores s JOIN market_research_criteria c ON c.id = s.criterion_id WHERE c.category_id IS NOT NULL GROUP BY s.market_id, c.category_id), composites AS (SELECT cm.market_id, SUM(cm.mean_res * cat.weight) / NULLIF(SUM(CASE WHEN cm.mean_res IS NOT NULL THEN cat.weight ELSE 0 END), 0) AS comp_res, SUM(cm.mean_off * cat.weight_office) / NULLIF(SUM(CASE WHEN cm.mean_off IS NOT NULL THEN cat.weight_office ELSE 0 END), 0) AS comp_off FROM cat_means cm JOIN market_research_categories cat ON cat.id = cm.category_id GROUP BY cm.market_id) UPDATE market_research_markets m SET score = ROUND(c.comp_res::numeric, 1), tier = CASE WHEN ROUND(c.comp_res::numeric, 1) >= 85 THEN 1 WHEN ROUND(c.comp_res::numeric, 1) >= 70 THEN 2 WHEN ROUND(c.comp_res::numeric, 1) >= 40 THEN 3 WHEN c.comp_res IS NOT NULL THEN 4 ELSE m.tier END, office_score = ROUND(c.comp_off::numeric, 1), office_tier = CASE WHEN ROUND(c.comp_off::numeric, 1) >= 85 THEN 1 WHEN ROUND(c.comp_off::numeric, 1) >= 70 THEN 2 WHEN ROUND(c.comp_off::numeric, 1) >= 40 THEN 3 WHEN c.comp_off IS NOT NULL THEN 4 ELSE m.office_tier END, updated_at = now() FROM composites c WHERE m.id = c.market_id""")
-        sql("WITH rr AS (SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE score IS NOT NULL) UPDATE market_research_markets m SET rank_residential = rr.r FROM rr WHERE m.id = rr.id")
-        sql("WITH ro AS (SELECT id, ROW_NUMBER() OVER (ORDER BY office_score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE office_score IS NOT NULL) UPDATE market_research_markets m SET rank_office = ro.r FROM ro WHERE m.id = ro.id")
+        def bucket_sql(lo, hi):
+            rng = lambda col: f"{col} >= '{lo}'" + (f" AND {col} < '{hi}'" if hi else "")
+            return f"""WITH cat_means AS (SELECT s.market_id, c.category_id, AVG(CASE WHEN c.is_active_residential IS NOT FALSE THEN s.value_numeric ELSE NULL END) AS mean_res, AVG(CASE WHEN c.is_active_office IS NOT FALSE THEN s.value_numeric_office ELSE NULL END) AS mean_off FROM market_research_scores s JOIN market_research_criteria c ON c.id = s.criterion_id WHERE c.category_id IS NOT NULL AND {rng('s.market_id')} GROUP BY s.market_id, c.category_id), composites AS (SELECT cm.market_id, ROUND((SUM(cm.mean_res * cat.weight) / NULLIF(SUM(CASE WHEN cm.mean_res IS NOT NULL THEN cat.weight ELSE 0 END), 0))::numeric, 1) AS cr, ROUND((SUM(cm.mean_off * cat.weight_office) / NULLIF(SUM(CASE WHEN cm.mean_off IS NOT NULL THEN cat.weight_office ELSE 0 END), 0))::numeric, 1) AS co FROM cat_means cm JOIN market_research_categories cat ON cat.id = cm.category_id GROUP BY cm.market_id) UPDATE market_research_markets m SET score = c.cr, tier = CASE WHEN c.cr >= 85 THEN 1 WHEN c.cr >= 70 THEN 2 WHEN c.cr >= 40 THEN 3 WHEN c.cr IS NOT NULL THEN 4 ELSE m.tier END, office_score = c.co, office_tier = CASE WHEN c.co >= 85 THEN 1 WHEN c.co >= 70 THEN 2 WHEN c.co >= 40 THEN 3 WHEN c.co IS NOT NULL THEN 4 ELSE m.office_tier END, updated_at = now() FROM composites c WHERE m.id = c.market_id AND {rng('m.id')} AND (m.score IS DISTINCT FROM c.cr OR m.office_score IS DISTINCT FROM c.co)"""
+        n = 32
+        for i in range(n):
+            lo, hi = i * 256 // n, (i + 1) * 256 // n
+            lo_s = f"{lo:02x}000000-0000-0000-0000-000000000000"
+            hi_s = None if hi >= 256 else f"{hi:02x}000000-0000-0000-0000-000000000000"
+            try:
+                sql(bucket_sql(lo_s, hi_s))
+            except Exception:
+                time.sleep(1); sql(bucket_sql(lo_s, hi_s))
+        sql("WITH rr AS (SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE phase = 'shortlisted' AND score IS NOT NULL) UPDATE market_research_markets m SET rank_residential = rr.r FROM rr WHERE m.id = rr.id AND m.rank_residential IS DISTINCT FROM rr.r")
+        sql("WITH ro AS (SELECT id, ROW_NUMBER() OVER (ORDER BY office_score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE phase = 'shortlisted' AND office_score IS NOT NULL) UPDATE market_research_markets m SET rank_office = ro.r FROM ro WHERE m.id = ro.id AND m.rank_office IS DISTINCT FROM ro.r")
         print("done.", flush=True)
 
 
