@@ -42,6 +42,7 @@ for m in mk:
     b4=[o for o in near if o['sector']=='B4']; wm=[o for o in near if o['sector']=='WM']
     b4f=sum(1 for o in b4 if o['tier'] in ('Flagship','Major')); wmf=sum(1 for o in wm if o['tier'] in ('Flagship','Major'))
     far=min(d(la,lo,a,b) for a,b in top50)>60
+    if far: continue  # the workbook only lists offices within 60 mi of a top-50 city: no data here, leave CC unscored (category excluded) rather than score 0
     note=' — outside 60 mi of a top-50 city; office list may undercount' if far else ''
     vals={
      'Big Four Offices within 60 mi':(len(b4),f"{len(b4)} Big Four offices within 60 mi"),
