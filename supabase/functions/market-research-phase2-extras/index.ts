@@ -42,13 +42,16 @@ function roundTo(n: number, d: number): number {
 }
 
 function scorePopGrowth(pct: number): number {
-  // Tent function: sweet spot 2-8%. Below 0 → 0, 0-2 ramps to 100, 2-8 stays 100,
-  // 8-20 decays to 0, above 20 → 0 (probably bubble/sprawl).
+  // 2026-12-14 (Morris): growth is demand, not a bubble signal. Below 0 → 0,
+  // 0-2% ramps to 100, 2-25% = 100, 25-60% tapers to 50, above 60% holds at 50.
+  // (Was a 2-8% tent that zeroed anything above 20% — Bellevue, Redmond, Issaquah.)
+  // Keep in sync with criterion target_min 2 / target_max 25.
   if (pct == null) return 0;
-  if (pct < 0 || pct > 20) return 0;
+  if (pct < 0) return 0;
   if (pct < 2) return roundTo((pct / 2) * 100, 1);
-  if (pct <= 8) return 100;
-  return roundTo(((20 - pct) / 12) * 100, 1);
+  if (pct <= 25) return 100;
+  if (pct <= 60) return roundTo(100 - ((pct - 25) / 35) * 50, 1);
+  return 50;
 }
 
 // County-equivalent markets (e.g. the NYC boroughs) store a 5-digit county
