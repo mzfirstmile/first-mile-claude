@@ -3420,6 +3420,94 @@ ${JSON.stringify(marketSummaries, null, 2)}`;
     _bulkP3Cancel = true;
   }
 
+  // ── Shared chunked recompute (2026-12-14) ───────────────
+  // exec_sql runs under the anon role's 3 s statement_timeout, and the table now
+  // holds 25,961 markets / ~700k score rows, so a single full-table UPDATE times
+  // out (57014 → HTTP 400) and rolls back. Work in 32 uuid-range buckets
+  // (~800 markets each, ~0.3 s), 4 at a time, retrying a bucket once.
+  async function _execSql(q) {
+    const resp = await fetch(`${window.SUPABASE_URL}/rest/v1/rpc/exec_sql`, {
+      method: 'POST',
+      headers: { apikey: window.SUPABASE_KEY, Authorization: 'Bearer ' + window.SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q }),
+    });
+    const txt = await resp.text();
+    let j = null; try { j = JSON.parse(txt); } catch {}
+    if (!resp.ok || (j && !Array.isArray(j) && (j.error || j.code))) {
+      throw new Error((j && (j.message || j.error)) || ('status ' + resp.status));
+    }
+    return j;
+  }
+  function _uuidBuckets(n = 32) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const lo = Math.floor(i * 256 / n), hi = Math.floor((i + 1) * 256 / n);
+      const h = v => v.toString(16).padStart(2, '0');
+      out.push([`${h(lo)}000000-0000-0000-0000-000000000000`, hi >= 256 ? null : `${h(hi)}000000-0000-0000-0000-000000000000`]);
+    }
+    return out;
+  }
+  async function _runBucketed(build, onProgress) {
+    const buckets = _uuidBuckets();
+    let done = 0, idx = 0;
+    const worker = async () => {
+      while (idx < buckets.length) {
+        const [lo, hi] = buckets[idx++];
+        const range = col => `${col} >= '${lo}'` + (hi ? ` AND ${col} < '${hi}'` : '');
+        try { await _execSql(build(range)); }
+        catch (e) { await new Promise(r => setTimeout(r, 800)); await _execSql(build(range)); }
+        done++; if (onProgress) onProgress(done, buckets.length);
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  }
+  // Re-score Phase 2 criterion rows from raw_value against the current targets.
+  // Only needed when a TARGET changed — weight edits skip this.
+  async function _rescoreCriteriaFromTargets(onProgress) {
+    const popCase = `CASE WHEN s.raw_value < 5000 THEN 0 WHEN s.raw_value < 25000 THEN ROUND(((s.raw_value - 5000)/200.0)::numeric, 1) ELSE 100 END`;
+    const commCase = `CASE WHEN s.raw_value <= 45 THEN 100 WHEN s.raw_value >= 120 THEN 0 ELSE ROUND((100 - (s.raw_value - 45)/0.75)::numeric, 1) END`;
+    const col = (tmin, tmax, cur) => `CASE
+            WHEN c.name = 'Town Population' AND s.raw_value > 0 THEN ${popCase}
+            WHEN c.name = 'Commute to Major Metro' AND s.raw_value > 0 THEN ${commCase}
+            WHEN c.${tmin} IS NOT NULL AND c.${tmax} IS NULL AND s.raw_value > 0 AND c.${tmin} > 0 THEN LEAST(100, ROUND((s.raw_value / c.${tmin} * 100)::numeric, 1))
+            ELSE s.${cur} END`;
+    await _runBucketed(range => `UPDATE market_research_scores s SET
+          value_numeric = ${col('target_min', 'target_max', 'value_numeric')},
+          value_numeric_office = ${col('target_min_office', 'target_max_office', 'value_numeric_office')}
+        FROM market_research_criteria c
+        WHERE s.criterion_id = c.id AND s.updated_by IN ('phase2_auto', 'phase2_commute') AND ${range('s.market_id')}`, onProgress);
+  }
+  // Canonical composite recompute (both views) + shortlist re-rank.
+  async function _recomputeAllComposites(onProgress) {
+    await _runBucketed(range => `WITH cat_means AS (
+          SELECT s.market_id, c.category_id,
+                 AVG(CASE WHEN c.is_active_residential IS NOT FALSE THEN s.value_numeric ELSE NULL END) AS mean_res,
+                 AVG(CASE WHEN c.is_active_office      IS NOT FALSE THEN s.value_numeric_office ELSE NULL END) AS mean_off
+          FROM market_research_scores s JOIN market_research_criteria c ON c.id = s.criterion_id
+          WHERE c.category_id IS NOT NULL AND ${range('s.market_id')}
+          GROUP BY s.market_id, c.category_id
+        ),
+        composites AS (
+          SELECT cm.market_id,
+                 ROUND((SUM(cm.mean_res * cat.weight)        / NULLIF(SUM(CASE WHEN cm.mean_res IS NOT NULL THEN cat.weight ELSE 0 END), 0))::numeric, 1)        AS cr,
+                 ROUND((SUM(cm.mean_off * cat.weight_office) / NULLIF(SUM(CASE WHEN cm.mean_off IS NOT NULL THEN cat.weight_office ELSE 0 END), 0))::numeric, 1) AS co
+          FROM cat_means cm JOIN market_research_categories cat ON cat.id = cm.category_id
+          GROUP BY cm.market_id
+        )
+        UPDATE market_research_markets m SET
+          score        = c.cr,
+          tier         = CASE WHEN c.cr >= 85 THEN 1 WHEN c.cr >= 70 THEN 2 WHEN c.cr >= 40 THEN 3 WHEN c.cr IS NOT NULL THEN 4 ELSE m.tier END,
+          office_score = c.co,
+          office_tier  = CASE WHEN c.co >= 85 THEN 1 WHEN c.co >= 70 THEN 2 WHEN c.co >= 40 THEN 3 WHEN c.co IS NOT NULL THEN 4 ELSE m.office_tier END,
+          updated_at = now()
+        FROM composites c
+        WHERE m.id = c.market_id AND ${range('m.id')}
+          AND (m.score IS DISTINCT FROM c.cr OR m.office_score IS DISTINCT FROM c.co)`, onProgress);
+    // Ranks are shortlist-only (universe towns carry score/tier but no rank).
+    await _execSql(`WITH rr AS (SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE phase = 'shortlisted' AND score IS NOT NULL) UPDATE market_research_markets m SET rank_residential = rr.r FROM rr WHERE m.id = rr.id AND m.rank_residential IS DISTINCT FROM rr.r`);
+    await _execSql(`WITH ro AS (SELECT id, ROW_NUMBER() OVER (ORDER BY office_score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE phase = 'shortlisted' AND office_score IS NOT NULL) UPDATE market_research_markets m SET rank_office = ro.r FROM ro WHERE m.id = ro.id AND m.rank_office IS DISTINCT FROM ro.r`);
+  }
+
   // ── Auto-recompute all scores (debounced) ───────────────
   // Triggered when category weights change OR criteria are added/edited/removed.
   // Calls the edge function in recompute_only mode — pure DB math, no Claude.
@@ -3429,45 +3517,7 @@ ${JSON.stringify(marketSummaries, null, 2)}`;
     _recomputeTimer = setTimeout(async () => {
       try {
         _toast('Recomputing Residential + Office scores…');
-        // Single SQL that computes BOTH composites at once, using each
-        // view's category weights + each row's value_numeric / value_numeric_office.
-        // Composite recompute. Per-view AVG excludes criteria where the
-      // corresponding is_active_{view} flag is false — those criteria don't
-      // factor into that view's category mean. Each view independently.
-      const sql = `WITH cat_means AS (
-          SELECT s.market_id, c.category_id,
-                 AVG(CASE WHEN c.is_active_residential IS NOT FALSE THEN s.value_numeric ELSE NULL END) AS mean_res,
-                 AVG(CASE WHEN c.is_active_office      IS NOT FALSE THEN s.value_numeric_office ELSE NULL END) AS mean_off
-          FROM market_research_scores s
-          JOIN market_research_criteria c ON c.id = s.criterion_id
-          WHERE c.category_id IS NOT NULL
-          GROUP BY s.market_id, c.category_id
-        ),
-        composites AS (
-          SELECT cm.market_id,
-                 SUM(cm.mean_res * cat.weight)        / NULLIF(SUM(CASE WHEN cm.mean_res IS NOT NULL THEN cat.weight ELSE 0 END), 0)        AS comp_res,
-                 SUM(cm.mean_off * cat.weight_office) / NULLIF(SUM(CASE WHEN cm.mean_off IS NOT NULL THEN cat.weight_office ELSE 0 END), 0) AS comp_off
-          FROM cat_means cm JOIN market_research_categories cat ON cat.id = cm.category_id
-          GROUP BY cm.market_id
-        )
-        UPDATE market_research_markets m SET
-          score        = ROUND(c.comp_res::numeric, 1),
-          tier         = CASE WHEN ROUND(c.comp_res::numeric, 1) >= 85 THEN 1 WHEN ROUND(c.comp_res::numeric, 1) >= 70 THEN 2 WHEN ROUND(c.comp_res::numeric, 1) >= 40 THEN 3 WHEN c.comp_res IS NOT NULL THEN 4 ELSE m.tier END,
-          office_score = ROUND(c.comp_off::numeric, 1),
-          office_tier  = CASE WHEN ROUND(c.comp_off::numeric, 1) >= 85 THEN 1 WHEN ROUND(c.comp_off::numeric, 1) >= 70 THEN 2 WHEN ROUND(c.comp_off::numeric, 1) >= 40 THEN 3 WHEN c.comp_off IS NOT NULL THEN 4 ELSE m.office_tier END,
-          updated_at = now()
-        FROM composites c WHERE m.id = c.market_id`;
-        const _runSql = async (q) => {
-          const resp = await fetch(`${window.SUPABASE_URL}/rest/v1/rpc/exec_sql`, {
-            method: 'POST',
-            headers: { apikey: window.SUPABASE_KEY, Authorization: 'Bearer ' + window.SUPABASE_KEY, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query: q }),
-          });
-          if (!resp.ok) throw new Error('status ' + resp.status);
-        };
-        await _runSql(sql);
-        await _runSql(`WITH rr AS (SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE score IS NOT NULL) UPDATE market_research_markets m SET rank_residential = rr.r FROM rr WHERE m.id = rr.id`);
-        await _runSql(`WITH ro AS (SELECT id, ROW_NUMBER() OVER (ORDER BY office_score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE office_score IS NOT NULL) UPDATE market_research_markets m SET rank_office = ro.r FROM ro WHERE m.id = ro.id`);
+        await _recomputeAllComposites();
         _toast('✓ Recomputed all markets (Residential + Office)');
         try { await _loadData(); _renderGrid(); } catch {}
         if (_currentMarket) {
@@ -4426,97 +4476,14 @@ Research this town now and produce the scoring JSON.`;
     _showFullScreenLoader('Recalculating all market scores based on adjusted criteria and weights…');
     // Flush pending debounced PATCHes so the recompute SQL sees latest values
     await _flushAllPendingPatches();
+    const targetsChanged = _targetsDirty;
+    _targetsDirty = false;
     try {
-      // STEP 1: Re-score per-criterion 0-100 values based on current targets.
-      // Only touches Phase 2 rows that have a raw_value parsed. Phase 3 (Claude)
-      // scores stay as-is. Town Population uses tent function (same score in
-      // both views). Commute uses ≤target_max scoring. All other target_min-
-      // only criteria use linear `min(100, raw/target*100)` per view.
-      // Re-score per-criterion 0-100 values. raw_value > 0 skips sentinel rows
-      // (Tenant Sector Diversity, etc., where value_text is qualitative and
-      // raw_value was set to -1 during backfill).
-      const perCritSql = `
-        UPDATE market_research_scores s
-        SET
-          value_numeric = CASE
-            WHEN c.name = 'Town Population' AND s.raw_value > 0 THEN
-              CASE
-                WHEN s.raw_value < 5000 OR s.raw_value > 75000 THEN 0
-                WHEN s.raw_value <= 25000 THEN ROUND(LEAST(10, (s.raw_value - 5000)/2000.0)::numeric, 1)
-                WHEN s.raw_value <= 50000 THEN 10
-                ELSE ROUND(GREATEST(0, (75000 - s.raw_value)/2500.0)::numeric, 1)
-              END
-            WHEN c.name = 'Commute to Major Metro' AND s.raw_value > 0 THEN
-              CASE
-                WHEN s.raw_value <= 45 THEN 10
-                WHEN s.raw_value >= 120 THEN 0
-                ELSE ROUND((10 - (s.raw_value - 45)/7.5)::numeric, 1)
-              END
-            WHEN c.target_min IS NOT NULL AND c.target_max IS NULL AND s.raw_value > 0 AND c.target_min > 0 THEN
-              LEAST(100, ROUND((s.raw_value / c.target_min * 100)::numeric, 1))
-            ELSE s.value_numeric
-          END,
-          value_numeric_office = CASE
-            WHEN c.name = 'Town Population' AND s.raw_value > 0 THEN
-              CASE
-                WHEN s.raw_value < 5000 OR s.raw_value > 75000 THEN 0
-                WHEN s.raw_value <= 25000 THEN ROUND(LEAST(10, (s.raw_value - 5000)/2000.0)::numeric, 1)
-                WHEN s.raw_value <= 50000 THEN 10
-                ELSE ROUND(GREATEST(0, (75000 - s.raw_value)/2500.0)::numeric, 1)
-              END
-            WHEN c.name = 'Commute to Major Metro' AND s.raw_value > 0 THEN
-              CASE
-                WHEN s.raw_value <= 45 THEN 10
-                WHEN s.raw_value >= 120 THEN 0
-                ELSE ROUND((10 - (s.raw_value - 45)/7.5)::numeric, 1)
-              END
-            WHEN c.target_min_office IS NOT NULL AND c.target_max_office IS NULL AND s.raw_value > 0 AND c.target_min_office > 0 THEN
-              LEAST(100, ROUND((s.raw_value / c.target_min_office * 100)::numeric, 1))
-            ELSE s.value_numeric_office
-          END
-        FROM market_research_criteria c
-        WHERE s.criterion_id = c.id
-          AND s.updated_by IN ('phase2_auto', 'phase2_commute')`;
-      const r0 = await fetch(`${window.SUPABASE_URL}/rest/v1/rpc/exec_sql`, {
-        method: 'POST',
-        headers: { apikey: window.SUPABASE_KEY, Authorization: 'Bearer ' + window.SUPABASE_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: perCritSql }),
-      });
-      if (!r0.ok) throw new Error('per-criterion re-score failed: ' + r0.status);
-      const sql = `WITH cat_means AS (
-        SELECT s.market_id, c.category_id,
-               AVG(CASE WHEN c.is_active_residential IS NOT FALSE THEN s.value_numeric ELSE NULL END) AS mean_res,
-               AVG(CASE WHEN c.is_active_office      IS NOT FALSE THEN s.value_numeric_office ELSE NULL END) AS mean_off
-        FROM market_research_scores s JOIN market_research_criteria c ON c.id = s.criterion_id
-        WHERE c.category_id IS NOT NULL GROUP BY s.market_id, c.category_id
-      ),
-      composites AS (
-        SELECT cm.market_id,
-          SUM(cm.mean_res * cat.weight) / NULLIF(SUM(CASE WHEN cm.mean_res IS NOT NULL THEN cat.weight ELSE 0 END), 0) AS comp_res,
-          SUM(cm.mean_off * cat.weight_office) / NULLIF(SUM(CASE WHEN cm.mean_off IS NOT NULL THEN cat.weight_office ELSE 0 END), 0) AS comp_off
-        FROM cat_means cm JOIN market_research_categories cat ON cat.id = cm.category_id
-        GROUP BY cm.market_id
-      )
-      UPDATE market_research_markets m SET
-        score = ROUND(c.comp_res::numeric, 1),
-        tier  = CASE WHEN ROUND(c.comp_res::numeric, 1) >= 85 THEN 1 WHEN ROUND(c.comp_res::numeric, 1) >= 70 THEN 2 WHEN ROUND(c.comp_res::numeric, 1) >= 40 THEN 3 WHEN c.comp_res IS NOT NULL THEN 4 ELSE m.tier END,
-        office_score = ROUND(c.comp_off::numeric, 1),
-        office_tier  = CASE WHEN ROUND(c.comp_off::numeric, 1) >= 85 THEN 1 WHEN ROUND(c.comp_off::numeric, 1) >= 70 THEN 2 WHEN ROUND(c.comp_off::numeric, 1) >= 40 THEN 3 WHEN c.comp_off IS NOT NULL THEN 4 ELSE m.office_tier END,
-        updated_at = now()
-      FROM composites c WHERE m.id = c.market_id`;
-      const runSql = async (q) => {
-        const resp = await fetch(`${window.SUPABASE_URL}/rest/v1/rpc/exec_sql`, {
-          method: 'POST',
-          headers: { apikey: window.SUPABASE_KEY, Authorization: 'Bearer ' + window.SUPABASE_KEY, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: q }),
-        });
-        if (!resp.ok) throw new Error('status ' + resp.status);
-      };
-      await runSql(sql);
-      // Recompute persistent rank columns AFTER composites settle (separate
-      // requests — multi-statement in one exec_sql call can silently truncate).
-      await runSql(`WITH rr AS (SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE score IS NOT NULL) UPDATE market_research_markets m SET rank_residential = rr.r FROM rr WHERE m.id = rr.id`);
-      await runSql(`WITH ro AS (SELECT id, ROW_NUMBER() OVER (ORDER BY office_score DESC NULLS LAST, median_household_income DESC NULLS LAST, name ASC) AS r FROM market_research_markets WHERE office_score IS NOT NULL) UPDATE market_research_markets m SET rank_office = ro.r FROM ro WHERE m.id = ro.id`);
+      const msg = document.getElementById('mrLoaderMsg');
+      if (targetsChanged) {
+        await _rescoreCriteriaFromTargets((d, n) => { if (msg) msg.textContent = `Re-scoring criteria against new targets… ${Math.round(d / n * 100)}%`; });
+      }
+      await _recomputeAllComposites((d, n) => { if (msg) msg.textContent = `Recalculating all market scores… ${Math.round(d / n * 100)}%`; });
       try { await _loadData(); _renderGrid(); } catch {}
       if (_currentMarket) {
         try { await _loadScoresForMarket(_currentMarket.id); _renderDetail(); } catch {}
@@ -4591,6 +4558,7 @@ Research this town now and produce the scoring JSON.`;
   // Recompute is deferred until they click Done (or close the modal) so
   // we don't re-score the whole universe on every keystroke.
   let _criteriaDirty = false;
+  let _targetsDirty = false; // a target (not just a weight) changed → criterion rows need re-scoring
 
   // Per-cell save debouncer. Cache updates happen SYNCHRONOUSLY in the handler
   // so the modal's debounced re-render always reads the latest user value.
@@ -4671,6 +4639,7 @@ Research this town now and produce the scoring JSON.`;
     const c = _criteria.find(x => x.id === id);
     if (c) c[col] = v;
     _criteriaDirty = true;
+    _targetsDirty = true;
     _debouncePatch('crit:' + id + ':' + col, async () => {
       try {
         await window.supaWrite('market_research_criteria', 'PATCH', { [col]: v }, `?id=eq.${id}`);
@@ -4966,7 +4935,7 @@ Research this town now and produce the scoring JSON.`;
   window.mrChangeSort     = ()    => _changeSort();
   window.mrSetViewMode    = (m)   => _setViewMode(m);
   window.mrSaveCriterionWeight = (id, v) => _saveCriterionWeight(id, v);
-  window.mrSaveCategoryWeight  = (id, v) => _saveCategoryWeight(id, v);
+  window.mrSaveCategoryWeight  = (id, v, view) => _saveCategoryWeight(id, v, view);
   window.mrRecomputeAndRender  = ()  => _recomputeAndRender();
   window.mrUpdateRankings = ()    => _updateRankings();
   window.mrCloseModal     = ()    => _closeModal();
