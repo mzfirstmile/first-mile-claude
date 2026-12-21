@@ -30,7 +30,8 @@ from common import PROJECT_DIR, PROPERTIES, SUPABASE_URL, anon_key, dropbox_root
 
 JOB_DIR = Path.home() / "fm-jobs/property-sync"
 STATE = JOB_DIR / "state.json"
-PARTNERS = ["mz@firstmilecap.com", "rc@firstmilecap.com", "ty@firstmilecap.com", "src@cacq.com"]
+PARTNERS = ["mz@firstmilecap.com", "rc@firstmilecap.com", "ty@firstmilecap.com", "src@cacq.com",
+            "aalapatt@firstmilecap.com"]   # Anthony Alapatt (added 2026-12-21)
 MORRIS = ["mz@firstmilecap.com"]
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = 8765

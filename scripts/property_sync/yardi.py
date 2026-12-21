@@ -195,8 +195,47 @@ def parse_sheet(path: Path, ws, year_hint=None):
             "rows": out}
 
 
+
+NUM_TOK = re.compile(r"^\(?-?[\d,]+\.\d+\)?$|^N/A$")
+
+
+def parse_pdf_comparison(path):
+    """Yardi Budget Comparison printed to PDF (pdftotext -layout). Same shape as the xlsx parser."""
+    import subprocess
+    txt = subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True).stdout
+    head = " ".join(txt.splitlines()[:12])
+    if not re.search(r"budget comparison", head, re.I):
+        return []
+    pm = PERIOD_RE.search(head)
+    if not pm:
+        return []
+    if pm.group(3) and (pm.group(3)[:3].lower(), pm.group(4)) != (pm.group(1)[:3].lower(), pm.group(2)):
+        return []          # multi-month range: PTD is not one month
+    y, m = int(pm.group(2)), MONTHS.index(pm.group(1)[:3].lower()) + 1
+    mtd = bool(re.search(r"MTD\s+Actual", txt[:3000], re.I))
+    out = []
+    for line in txt.splitlines():
+        mm = re.match(r"^\s*(\d{4}[a-z]?)\s{2,}(.*?)\s{2,}(\S.*)$", line)
+        if not mm:
+            continue
+        toks = mm.group(3).split()
+        if len(toks) != 9 or not all(NUM_TOK.match(t) for t in toks):
+            continue
+        n = [None if t == "N/A" else _num(t.replace("(", "-").replace(")", "")) for t in toks]
+        gl = re.sub(r"\D", "", mm.group(1))
+        if mtd:   # MTD actual/budget/var/% then PTD (Jan..month only when period starts Jan)
+            out.append({"gl": gl, "name": mm.group(2).strip(), "ptd_actual": n[0], "ptd_budget": n[1],
+                        "ytd_actual": None, "ytd_budget": None, "annual_budget": n[8]})
+        else:
+            out.append({"gl": gl, "name": mm.group(2).strip(), "ptd_actual": n[0], "ptd_budget": n[1],
+                        "ytd_actual": n[4], "ytd_budget": n[5], "annual_budget": n[8]})
+    return [{"layout": "comparison", "sheet": "pdf", "year": y, "month": m, "rows": out, "head": head}]
+
+
 def parse(path, sheet: str | None = None, year_hint=None):
     path = Path(path)
+    if path.suffix.lower() == ".pdf":
+        return parse_pdf_comparison(path)
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     sheets = [wb[sheet]] if sheet else wb.worksheets
     results = []

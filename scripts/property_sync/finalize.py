@@ -46,7 +46,49 @@ def fix_stacking(d):
         p["tenant"] = rename(p.get("tenant"))
 
 
-def fix_forecast(d, dist):
+def fmt_m(v):
+    return f"${v/1e6:.2f}M" if abs(v) >= 1e6 else f"${v/1e3:,.0f}K"
+
+
+def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
+    """ANOI = NOI + free rent (books concession lines for book years, the UW file
+    otherwise); return on equity = operating distributions / contributed equity."""
+    def fr_for(year, row):
+        g = gl.get(year) or gl.get(str(year)) or {}
+        if pid not in SKIP_BOOKS and g.get("revenue") and row.get("basis", g.get("basis")) in ("actual", "actual+budget", "budget") \
+                and year <= cur + 1:
+            return g.get("free_rent") or 0
+        v = fr_uw.get(str(year))
+        return None if v is None else round(v)
+    for row in data.get("history", []) + data["years"]:
+        fr = fr_for(row["year"], row)
+        row.pop("free_rent", None); row.pop("anoi", None)
+        if fr is not None and row.get("noi") is not None:
+            row["free_rent"], row["anoi"] = fr, round(row["noi"] + fr, 2)
+    for y in data["years"]:
+        if y["year"] == cur + 1 and y.get("free_rent"):
+            note = f" Free rent of {fmt_m(y['free_rent'])} is in this NOI; ANOI with it added back is {fmt_m(y['anoi'])}."
+            y["narrative"] = re.sub(r" Free rent of \$[^.]*\.\d*[MK]? is in this NOI;[^.]*\.\d*[MK]?\.", "", y.get("narrative") or "") + note
+    data.pop("equity_basis", None)
+    if not eq or data.get("no_distributions"):
+        return
+    amt = float(eq["amount"])
+    data["equity_basis"] = {"amount": amt, "label": eq.get("label", "")}
+    for h in data.get("history", []):
+        if h.get("distributed") is not None:
+            op = h["distributed"] - (h.get("capital") or 0)
+            h["roe"] = round(op / amt, 4)
+    ytd = data.get("distributed_ytd")
+    for y in data["years"]:
+        y.pop("roe", None); y.pop("roe_ytd", None)
+        if y["year"] == cur and ytd and ytd.get("amount") is not None:
+            op = ytd["amount"] - (ytd.get("capital") or 0) - (ytd.get("amf_included") or 0)
+            y["roe"], y["roe_ytd"] = round(op / amt, 4), True
+        elif y.get("distribution") is not None:
+            y["roe"] = round((y["distribution"] - (y.get("distribution_capital") or 0)) / amt, 4)
+
+
+def fix_forecast(d, dist, fr_map=None, eq_map=None):
     pid, data = d["property_id"], d["data"]
     cur = dt.date.today().year
     years = sorted({y["year"] for y in data["years"]} | set(range(cur - 6, cur)))
@@ -79,7 +121,7 @@ def fix_forecast(d, dist):
         if g.get("revenue") and g.get("basis") == "actual":
             row.update(revenue=round(g["revenue"], 2), opex=round(g["opex"], 2), noi=round(g["noi"], 2))
         if pid not in NO_DISTRIBUTIONS and y in dh:
-            row.update(distributed=dh[y].get("distributed"), amf=dh[y].get("amf"),
+            row.update(distributed=dh[y].get("distributed"), amf=dh[y].get("amf"), capital=dh[y].get("capital"),
                        distribution_source=dh[y].get("source"), distribution_confidence=dh[y].get("confidence"))
         if len(row) > 1:
             hist.append(row)
@@ -90,7 +132,9 @@ def fix_forecast(d, dist):
         data["no_distributions"] = True
     elif cur in dh:
         data["distributed_ytd"] = {"year": cur, "amount": dh[cur].get("distributed"),
+                                   "capital": dh[cur].get("capital"), "amf_included": dh[cur].get("amf_included"),
                                    "source": dh[cur].get("source")}
+    add_anoi_roe(pid, data, gl, cur, (fr_map or {}).get(pid) or {}, (eq_map or {}).get(pid))
     return warn
 
 
@@ -101,15 +145,19 @@ def main():
     a = ap.parse_args()
     d = Path(a.dir)
     dist = json.loads(Path(a.dist or d / "distribution_history.json").read_text())
+    # free_rent.json {pid: {year: $}} from the UW files; equity.json {pid: {amount, label}}
+    # from the books — both live in the work folder (never the repo)
+    fr_map = json.loads((d / "free_rent.json").read_text()) if (d / "free_rent.json").exists() else {}
+    eq_map = json.loads((d / "equity.json").read_text()) if (d / "equity.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name == "distribution_history.json":
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json"):
             continue
         snap = json.loads(f.read_text())
         if snap.get("kind") == "stacking":
             fix_stacking(snap)
         elif snap.get("kind") == "forecast":
-            warns += fix_forecast(snap, dist)
+            warns += fix_forecast(snap, dist, fr_map, eq_map)
         else:
             continue
         f.write_text(json.dumps(snap, indent=1))

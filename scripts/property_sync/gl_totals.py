@@ -26,6 +26,20 @@ def is_detail(code, name):
     return not (n.startswith("TOTAL") or n.startswith("NET ") or n in ("INCOME", "EXPENSES"))
 
 
+FREE_RENT = __import__("re").compile(r"concession|free rent|abatement", __import__("re").I)
+
+
+def is_conc(r):
+    """Rent concession / free-rent line (always a deduction from revenue)."""
+    return section(r["gl_code"]) == "revenue" and bool(
+        FREE_RENT.search(r["account_name"] or "") or r["gl_code"] in ("4015", "4060", "4061", "4062"))
+
+
+def amt(r):
+    # some 2026 Yardi budgets store "Less: rent concessions" as a positive number
+    return -abs(float(r["amount"])) if is_conc(r) else float(r["amount"])
+
+
 def section(code):
     c = int("".join(ch for ch in str(code) if ch.isdigit())[:4] or 0)   # '5460a' → 5460
     return "revenue" if c < 5000 else "opex" if c < 7000 else "below"
@@ -40,19 +54,25 @@ def totals(pid, years):
         # contiguous closed months from January
         closed = [m for i, m in enumerate(closed, 1) if m == i]
         agg = {"revenue": 0.0, "opex": 0.0, "below": 0.0}
+        fr = 0.0   # rent concessions / free rent inside revenue (negative lines)
         bud_agg = {"revenue": 0.0, "opex": 0.0, "below": 0.0}
         for r in act:
             if r["month"] in closed and is_detail(r["gl_code"], r["account_name"]):
-                agg[section(r["gl_code"])] += float(r["amount"])
+                agg[section(r["gl_code"])] += amt(r)
+                if is_conc(r):
+                    fr += abs(float(r["amount"]))
         for r in bud:
             if is_detail(r["gl_code"], r["account_name"]):
-                bud_agg[section(r["gl_code"])] += float(r["amount"])
+                bud_agg[section(r["gl_code"])] += amt(r)
                 if r["month"] not in closed:
-                    agg[section(r["gl_code"])] += float(r["amount"])
+                    agg[section(r["gl_code"])] += amt(r)
+                    if is_conc(r):
+                        fr += abs(float(r["amount"]))
         basis = "actual" if len(closed) == 12 else "actual+budget" if closed else "budget"
         out[y] = {"revenue": round(agg["revenue"]), "opex": round(agg["opex"]),
                   "noi": round(agg["revenue"] - agg["opex"]), "below_line": round(agg["below"]),
                   "budget_noi": round(bud_agg["revenue"] - bud_agg["opex"]),
+                  "free_rent": round(fr),
                   "actual_months": closed, "basis": basis, "has_budget": bool(bud)}
     return out
 

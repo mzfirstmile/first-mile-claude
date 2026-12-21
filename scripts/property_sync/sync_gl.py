@@ -36,7 +36,7 @@ NAME_HINT = re.compile(r"budget|comparison|12[_ ]?month|twelve|income[_ ]stateme
 YARDI_CODE = re.compile(r"\(?(p0{3,}\d+)\)?", re.I)
 
 
-def walk(root: Path, since: float):
+def walk(root: Path, since: float, in_archive=False):
     if not root.exists():
         return
     for p in root.iterdir():
@@ -44,9 +44,18 @@ def walk(root: Path, since: float):
             continue
         if p.is_dir():
             if SKIP_DIRS.search(p.name):
+                # archived folders can hold the only copy of a month's PDF close (1700 Lender Reports/Archive)
+                if re.fullmatch(r"archive|archived", p.name, re.I):
+                    yield from walk(p, since, True)
                 continue
-            yield from walk(p, since)
-        elif p.suffix.lower() in (".xlsx", ".xlsm") and NAME_HINT.search(p.name):
+            yield from walk(p, since, in_archive)
+        elif p.suffix.lower() == ".pdf" and re.search(r"budget[_ ]comparison", p.name, re.I):
+            try:
+                if p.stat().st_mtime >= since:
+                    yield p
+            except OSError:
+                pass
+        elif not in_archive and p.suffix.lower() in (".xlsx", ".xlsm") and NAME_HINT.search(p.name):
             try:
                 if p.stat().st_mtime >= since:
                     yield p
@@ -100,7 +109,7 @@ def collect(prop, year, verbose=False):
         for res in results:
             if res.get("layout") == "error" or not res.get("rows"):
                 continue
-            if not belongs(head_text(f, res["sheet"]), prop):
+            if not belongs(res.get("head") or head_text(f, res["sheet"]), prop):
                 if verbose:
                     print(f"   · skip {f.name} [{res['sheet']}] (other property)")
                 continue
@@ -194,6 +203,21 @@ def run(prop, year, commit, verbose):
         if changed and commit:
             write_budget(prop["id"], y, rows, rel(f), mtime)
 
+    # One month with no report of its own (575 Broadway Oct 2026): derive it from the
+    # latest Budget Comparison's YTD minus the other months — exact by construction.
+    if ytd_ref:
+        (ry, rm), ytd, rf = ytd_ref
+        gap = [mm for mm in range(1, rm + 1) if (ry, mm) not in actuals]
+        if len(gap) == 1:
+            others = defaultdict(float)
+            for mm in range(1, rm + 1):
+                if (ry, mm) in actuals:
+                    for r in dedupe(actuals[(ry, mm)][2]):
+                        others[r["gl"]] += r["amount"] or 0.0
+            derived = [{"gl": gl, "name": "", "amount": round(v - others.get(gl, 0.0), 2)}
+                       for gl, v in ytd.items() if v is not None]
+            actuals[(ry, gap[0])] = (rf, rf.stat().st_mtime, derived, (0, 0))
+            print(f"  actuals {ry}-{gap[0]:02d}: derived = YTD {ry}-{rm:02d} minus the other months")
     for (y, m), (f, mtime, rows, _r) in sorted(actuals.items()):
         prev = have.get(("actual", y, m))
         changed = not prev or prev["source_file"] != rel(f) or abs(float(prev["mt"] or 0) - mtime) > 1

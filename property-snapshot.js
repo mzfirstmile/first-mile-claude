@@ -181,11 +181,14 @@
         const lab = !c._hist && c.year === cur && d.distributed_ytd ? ' <span class="ps-pill">YTD</span>' : (!c._hist && v != null ? ' <span class="ps-pill">plan</span>' : '');
         return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + lab}</td>`;
       }).join('')}</tr>
+      ${d.equity_basis ? `<tr><td>&nbsp;&nbsp;Return on equity</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.roe == null ? '—' : pct(c.roe) + (c.roe_ytd ? ' <span class="ps-pill">YTD</span>' : '')}</td>`).join('')}</tr>` : ''}
       <tr><td>Asset mgmt fee paid</td>${cols.map(c => cell(c, c._hist ? c.amf : null)).join('')}</tr>`;
     let h = `<div class="ps-wrap"><table class="ps-t">${head}<tbody>
       ${row('Revenue', 'revenue')}
       ${row('Operating expenses', 'opex', '', fmtK, -1)}
       ${row('Net operating income', 'noi', 'k')}
+      ${cols.some(c => c.free_rent) ? `${row('&nbsp;&nbsp;Free rent included in NOI', 'free_rent')}
+      ${row('Adjusted NOI (ANOI, free rent added back)', 'anoi', 'k')}` : ''}
       ${row('Capital projects', 'capex', '', fmtK, -1)}
       ${row('TI &amp; leasing commissions', 'tilc', '', fmtK, -1)}
       ${row('Debt service', 'debt_service', '', fmtK, -1)}
@@ -202,6 +205,8 @@
     const foot = [];
     if (cols.some(c => c._hist)) foot.push('Shaded columns are closed years: NOI from the books, distributions from the JV tax returns (Form 1065 Sch. M-2) cross-checked with the investor ledger.');
     if (noDist) foot.push('First Mile has no ownership interest here, so distributions are not shown.');
+    if (cols.some(c => c.free_rent)) foot.push('Free rent = rent concessions in the books / budget (closed and budget years) or the abatements in the underwriting file (out-years); ANOI adds it back.');
+    if (d.equity_basis) foot.push(`Return on equity = operating distributions ÷ ${fmtM(d.equity_basis.amount)} contributed equity${d.equity_basis.label ? ' (' + esc(d.equity_basis.label) + ')' : ''}; sale proceeds and return of capital are excluded${d.distributed_ytd && d.distributed_ytd.amf_included ? ', as is the asset management fee in the YTD figure' : ''}.`);
     if (d.uw_label) foot.push(`Out-years: ${esc(d.uw_label)}${d.adjustments && d.adjustments.length ? `, adjusted for ${d.adjustments.length} lease change${d.adjustments.length > 1 ? 's' : ''} since it was saved` : ''}.`);
     if (d.returns && d.returns.irr != null) foot.push(`${esc(d.returns.label || 'Projected')} returns: ${pct(d.returns.irr)} IRR, ${(+d.returns.emx || 0).toFixed(2)}x${d.returns.equity ? ' on ' + fmtM(d.returns.equity) + ' equity' : ''}.`);
     if (foot.length) h += `<div class="ps-note">${foot.join(' ')}</div>`;
@@ -246,6 +251,23 @@
   }
 
   // ── cash position + reserves ──
+  // next-year cash plan lines, with free rent + ANOI inserted under the NOI line
+  function planRows(d, fc) {
+    const lines = (d.next_year && d.next_year.lines) || [];
+    const ny = fc && fc.data && (fc.data.years || []).find(y => y.year === (d.next_year.year || (new Date(fc.as_of || Date.now()).getFullYear() + 1)));
+    const tr = (label, v, cls = '') => `<tr class="${cls}"><td style="white-space:normal">${label}</td><td class="${v < 0 ? 'neg' : ''}">${fmtD(v)}</td></tr>`;
+    let done = false, out = '';
+    for (const l of lines) {
+      out += tr(esc(l.label), l.amount);
+      if (!done && ny && ny.free_rent && /^noi\b/i.test(l.label || '')) {
+        out += tr('&nbsp;&nbsp;Free rent included in NOI', ny.free_rent) + tr('ANOI (free rent added back)', ny.anoi, 'k');
+        done = true;
+      }
+    }
+    if (!done && ny && ny.free_rent)
+      out += tr('Memo: free rent in ' + ny.year + ' NOI', ny.free_rent) + tr('Memo: ' + ny.year + ' ANOI (free rent added back)', ny.anoi);
+    return out;
+  }
   function cashHTML(row, opts = {}) {
     injectCss();
     if (!row) return `<div class="ps-sub">No cash flow workbook on file yet.</div>`;
@@ -267,7 +289,7 @@
         ${d.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${d.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(d.surplus_shortage)}</td></tr>` : ''}</tbody></table>`;
     if (!opts.compact && d.next_year && (d.next_year.lines || []).length)
       h += `<table class="ps-t" style="margin-top:10px"><thead><tr><th>${esc(d.next_year.label)}</th><th>Amount</th></tr></thead><tbody>
-        ${d.next_year.lines.map(l => `<tr><td style="white-space:normal">${esc(l.label)}</td><td class="${l.amount < 0 ? 'neg' : ''}">${fmtD(l.amount)}</td></tr>`).join('')}
+        ${planRows(d, opts.fc)}
         ${d.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${d.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(d.next_year.surplus_shortage)}</td></tr>` : ''}</tbody></table>`;
     h += `<div class="ps-note">As of ${esc(d.as_of || row.as_of)} · ${esc(row.source_file || '')}</div>`;
     return h + `</div>`;
@@ -286,7 +308,7 @@
         <div class="ps-card"><h4>Occupancy at year end</h4>${occupancyChart(fc, snap.stacking)}</div>
         <div class="ps-card"><h4>Capital plan</h4>${capexHTML(fc)}</div>
       </div>
-      <div class="ps-card"><h4>Cash, receivables, payables &amp; reserves</h4>${cashHTML(cash)}</div>
+      <div class="ps-card"><h4>Cash, receivables, payables &amp; reserves</h4>${cashHTML(cash, { fc })}</div>
     </div>`;
   }
 
@@ -346,7 +368,7 @@
     const kpis = `<div class="ps-wrap ps-kpis" style="gap:22px">
       <div class="ps-kpi"><b>${st ? pct(st.data.occupancy_pct) : '—'}</b><span>Occupied today</span></div>
       <div class="ps-kpi"><b>${fy ? fmtM(fy.noi) : '—'}</b><span>${curY} NOI (act + bgt)</span></div>
-      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (budget)</span></div>
+      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (budget)${ny && ny.free_rent ? ' · ANOI ' + fmtM(ny.anoi) : ''}</span></div>
       <div class="ps-kpi"><b>${cash ? fmtM(cash.data.reserves_total) : '—'}</b><span>Reserves</span></div></div>`;
     const p1 = `<div class="rp-page">${head('Stacking plan, occupancy, cash & reserves')}
       <div class="rp-body" style="grid-template-columns:11.2in 1fr">
@@ -361,7 +383,7 @@
         <div class="rp-box"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
         <div class="rp-small" style="display:grid;grid-template-columns:1fr 1fr;gap:.18in;min-height:0">
           <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc)}</div>
-          <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? `<table class="ps-t">${(cash.data.next_year.lines || []).map(l => `<tr><td style="white-space:normal">${esc(l.label)}</td><td class="${l.amount < 0 ? 'neg' : ''}">${fmtD(l.amount)}</td></tr>`).join('')}${cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : ''}</table>` : '<div class="ps-sub">No next-year cash plan on file.</div>'}
+          <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? `<table class="ps-t">${planRows(cash.data, fc)}${cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : ''}</table>` : '<div class="ps-sub">No next-year cash plan on file.</div>'}
             ${fc && fc.data && (fc.data.adjustments || []).length ? `<h3 style="margin-top:.12in">Changes vs. the underwriting file</h3><ul class="ps-narr">${fc.data.adjustments.map(a => `<li><b>${a.year}</b> ${fmtK(a.noi_delta)} NOI — ${esc(a.reason)}</li>`).join('')}</ul>` : ''}
           </div></div>
       </div>${foot(2)}</div>`;
