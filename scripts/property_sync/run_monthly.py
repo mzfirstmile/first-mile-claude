@@ -38,6 +38,7 @@ MORRIS = ["mz@firstmilecap.com"]
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = 8765
 SNAP_DIR_NAME = "0. Overall Property Management/Monthly Property Snapshots"
+EXEC_SNAP_DIR = "0.2 FMC Executive/1. Sales : Business Development/Portfolio Monthly Snapshots"
 SYNCED = [p for p in PROPERTIES if p.get("yardi") and p["id"] != "recRBRiverCentr01"]   # Yardi books (Red Bank = Paramount COA)
 
 
@@ -174,6 +175,13 @@ def cmd_pdfs(_):
     except Exception as e:
         print("dropbox copy failed:", e)
         dest = None
+    try:  # combined PDF also filed for the exec team (Morris 2026-12-21)
+        exec_dir = dropbox_root() / EXEC_SNAP_DIR
+        exec_dir.mkdir(parents=True, exist_ok=True)
+        issued = dt.date(y + (m == 12), m % 12 + 1, 1)   # sent the month after the books month, as the PDF header says
+        shutil.copy2(combined, exec_dir / f"First Mile Portfolio Snapshot - {issued:%b %Y}.pdf")
+    except Exception as e:
+        print("exec folder copy failed:", e)
     st = load_state(); st.setdefault(tkey(y, m), {})["pdfs"] = [str(f) for f in made]; save_state(st)
     print(json.dumps({"combined": str(combined), "size_mb": round(combined.stat().st_size / 1e6, 2),
                       "files": len(made), "dropbox": str(dest) if dest else None}, indent=1))
