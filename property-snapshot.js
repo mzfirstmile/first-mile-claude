@@ -15,7 +15,7 @@
 (function () {
   'use strict';
 
-  const CSS = `
+  const CSS = `.ps-cx td{padding-top:1px!important;padding-bottom:1px!important}.ps-cx .ps-pill{padding:0 4px;font-size:.85em}
   .ps-wrap{--ps-text:var(--text,#1d2433);--ps-dim:var(--text-dim,#6b7280);--ps-border:var(--border,#e3e6ea);--ps-surface:var(--surface2,#f6f7f9);color:var(--ps-text);font-size:12px}
   .ps-h{font-size:15px;font-weight:700;margin:0 0 2px}
   .ps-sub{font-size:11px;color:var(--ps-dim)}
@@ -272,27 +272,52 @@
     if (st === 'not paid') return `<span class="ps-pill">Not paid${due}</span>`;
     return `<span class="ps-pill">${esc(p.status)}${due}</span>`;
   }
+  // capital plan split into TI & leasing commissions / base building (+ one-time opex items),
+  // each line tagged contractual (signed lease / contract) or speculative (Morris 2026-12-21)
+  const CX_GROUPS = [['tilc', 'TI & leasing commissions'], ['bb', 'Base building'], ['opex', 'One-time projects in opex (already inside NOI)']];
+  const cxGroup = p => { const c = (p.category || '').toLowerCase();
+    return /opex/.test(c) ? 'opex' : (/^(ti|lc)\b|ti\/lc|tenant|leasing/.test(c) ? 'tilc' : 'bb'); };
+  const commitPill = p => p.commitment === 'contractual' ? '<span class="ps-pill" style="background:#e3f4ea;color:#1b7a43">Contractual</span>'
+    : (p.commitment === 'speculative' ? '<span class="ps-pill" style="background:#fdf0dc;color:#9a5b00">Speculative</span>' : '');
+  const cxSplit = list => { const c = list.filter(p => p.commitment === 'contractual').reduce((a, p) => a + (+p.amount || 0), 0),
+    s = list.filter(p => p.commitment === 'speculative').reduce((a, p) => a + (+p.amount || 0), 0);
+    return (c || s) ? `<span class="ps-note" style="display:inline;margin-left:6px;font-weight:400">contractual ${fmtD(c)} · speculative ${fmtD(s)}</span>` : ''; };
   function capexHTML(fc, opts = {}) {
     injectCss();
     const cp = fc && fc.data && fc.data.capex_plan;
     if (!cp || !(cp.projects || []).length) return `<div class="ps-sub">No capital plan in the budget.</div>`;
     const hasSt = cp.projects.some(p => p.status);
-    const totalAmt = cp.total != null ? cp.total : cp.projects.reduce((a, p) => a + (+p.amount || 0), 0);
+    const hasCm = cp.projects.some(p => p.commitment);
+    const sum = l => l.reduce((a, p) => a + (+p.amount || 0), 0);
+    const ord = l => l.slice().sort((x, y) => (x.commitment === 'speculative') - (y.commitment === 'speculative'));
+    const groups = CX_GROUPS.map(([k, t]) => [k, t, ord(cp.projects.filter(p => cxGroup(p) === k))]).filter(g => g[2].length);
+    const totalAmt = cp.total != null ? cp.total : sum(cp.projects);
     const remainingAmt = cp.projects.reduce((a, p) => a + (p.remaining != null ? +p.remaining : (p.status === 'paid' ? 0 : +p.amount || 0)), 0);
-    if (opts.compact) {   // printed page: project · type · status · amount, two columns when long
-      const half = cp.projects.length > 8 ? Math.ceil(cp.projects.length / 2) : cp.projects.length;
-      const short = p => { const t = payStatus(p).replace(/>Not paid · due /, '>Due ').replace(/>Not paid</, '>Not paid<'); return t; };
-      const tbl = list => `<table class="ps-t" style="flex:1;min-width:0;table-layout:fixed"><colgroup><col><col style="width:1.25in"><col style="width:.85in"></colgroup><thead><tr><th>${esc(cp.year)} project</th>${hasSt ? '<th style="text-align:left">Status</th>' : '<th style="text-align:left">Timing</th>'}<th>Amount</th></tr></thead><tbody>
-        ${list.map(p => `<tr><td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(p.project)}">${esc(p.project)}</td><td style="text-align:left">${hasSt ? short(p) : esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`).join('')}</tbody></table>`;
-      return `<div class="ps-wrap"><div style="display:flex;gap:.14in;align-items:flex-start">${tbl(cp.projects.slice(0, half))}${half < cp.projects.length ? tbl(cp.projects.slice(half)) : ''}</div>
-        <table class="ps-t" style="margin-top:4px"><tr class="k"><td>Total</td><td>${fmtD(totalAmt)}</td></tr>${hasSt ? `<tr><td>Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>` : ''}</table></div>`;
+    const capital = cp.projects.filter(p => cxGroup(p) !== 'opex');
+    if (opts.compact) {   // printed page: section header / lines / subtotal rows, balanced over two columns
+      const short = p => payStatus(p).replace(/>Not paid · due /, '>Due ').replace(/>Paid \$[\d,]+ of \$[\d,]+[^<]*</, () => `>Part paid ${fmtD(p.paid)}<`);
+      const pillC = p => commitPill(p).replace('>Contractual<', '>Contr.<').replace('>Speculative<', '>Spec.<');
+      const span = 2 + (hasCm ? 1 : 0);
+      const rows = [];
+      groups.forEach(([k, t, list]) => {
+        rows.push(`<tr><td colspan="${span + 1}" style="background:#eef2f7;font-weight:700;color:#1f3a5f">${esc(t)}</td></tr>`);
+        list.forEach(p => rows.push(`<tr><td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(p.project)}">${esc(p.project)}</td>${hasCm ? `<td style="text-align:left">${pillC(p)}</td>` : ''}<td style="text-align:left">${hasSt ? short(p) : esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`));
+        rows.push(`<tr class="k"><td colspan="${span}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Subtotal${k !== 'opex' ? cxSplit(list) : ''}</td><td>${fmtD(sum(list))}</td></tr>`);
+      });
+      rows.push(`<tr class="k"><td colspan="${span}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Total ${esc(cp.year)}${hasCm ? cxSplit(capital) : ''}</td><td>${fmtD(totalAmt)}</td></tr>`);
+      if (hasSt) rows.push(`<tr><td colspan="${span}">Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>`);
+      const half = rows.length > 9 ? Math.ceil(rows.length / 2) : rows.length;
+      const tbl = list => `<table class="ps-t ps-cx" style="flex:1;min-width:0;table-layout:fixed"><colgroup><col>${hasCm ? '<col style="width:.48in">' : ''}<col style="width:1.08in"><col style="width:.72in"></colgroup><tbody>${list.join('')}</tbody></table>`;
+      return `<div class="ps-wrap"><div style="display:flex;gap:.14in;align-items:flex-start">${tbl(rows.slice(0, half))}${half < rows.length ? tbl(rows.slice(half)) : ''}</div></div>`;
     }
-    const remaining = cp.projects.reduce((a, p) => a + (p.remaining != null ? +p.remaining : (p.status === 'paid' ? 0 : +p.amount || 0)), 0);
-    return `<div class="ps-wrap"><table class="ps-t"><thead><tr><th>${esc(cp.year)} project</th><th style="text-align:left">Type</th><th style="text-align:left">Timing</th>${hasSt ? '<th style="text-align:left">Status</th>' : ''}<th>Amount</th></tr></thead><tbody>
-      ${cp.projects.map(p => `<tr><td style="white-space:normal">${esc(p.project)}${p.note && !opts.compact ? `<div class="ps-note" style="margin:0">${esc(p.note)}</div>` : ''}</td><td style="text-align:left">${esc(p.category || '')}</td><td style="text-align:left">${esc(p.timing || '')}</td>${hasSt ? `<td style="text-align:left;white-space:normal">${payStatus(p)}</td>` : ''}<td>${fmtD(p.amount)}</td></tr>`).join('')}
-      <tr class="k"><td>Total</td><td></td><td></td>${hasSt ? '<td></td>' : ''}<td>${fmtD(cp.total != null ? cp.total : cp.projects.reduce((a, p) => a + (+p.amount || 0), 0))}</td></tr>
-      ${hasSt ? `<tr><td>Still to pay</td><td></td><td></td><td></td><td>${fmtD(remaining)}</td></tr>` : ''}
-    </tbody></table></div>`;
+    const nc = 3 + (hasCm ? 1 : 0) + (hasSt ? 1 : 0);
+    return `<div class="ps-wrap"><table class="ps-t"><thead><tr><th>${esc(cp.year)} project</th>${hasCm ? '<th style="text-align:left">Commitment</th>' : ''}<th style="text-align:left">Type</th><th style="text-align:left">Timing</th>${hasSt ? '<th style="text-align:left">Status</th>' : ''}<th>Amount</th></tr></thead><tbody>
+      ${groups.map(([k, t, list]) => `<tr><td colspan="${nc}" style="background:#eef2f7;font-weight:700;color:#1f3a5f">${esc(t)}</td></tr>
+      ${list.map(p => `<tr><td style="white-space:normal">${esc(p.project)}${p.note ? `<div class="ps-note" style="margin:0">${esc(p.note)}</div>` : ''}</td>${hasCm ? `<td style="text-align:left">${commitPill(p)}</td>` : ''}<td style="text-align:left">${esc(p.category || '')}</td><td style="text-align:left">${esc(p.timing || '')}</td>${hasSt ? `<td style="text-align:left;white-space:normal">${payStatus(p)}</td>` : ''}<td>${fmtD(p.amount)}</td></tr>`).join('')}
+      <tr class="k"><td colspan="${nc - 1}">Subtotal — ${esc(t)}${k !== 'opex' ? cxSplit(list) : ''}</td><td>${fmtD(sum(list))}</td></tr>`).join('')}
+      <tr class="k"><td colspan="${nc - 1}">Total${hasCm ? cxSplit(capital) : ''}</td><td>${fmtD(totalAmt)}</td></tr>
+      ${hasSt ? `<tr><td colspan="${nc - 1}">Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>` : ''}
+    </tbody></table>${hasCm ? '<div class="ps-note">Contractual = a signed lease, amendment or contract obliges the spend. Speculative = no signed lease or contract yet (spec suites, unsigned deals, or building projects that can still be deferred or resized).</div>' : ''}</div>`;
   }
 
   // ── cash position + reserves ──
