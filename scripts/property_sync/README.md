@@ -137,7 +137,15 @@ Signs: cash in positive, cash out negative (as in the workbooks).
    - Also in the work folder: `closing_uw.json` (underwriting at closing, per property),
      `capex_status.json` (paid / not paid / expected month per capital-plan line — re-check
      against the GL, construction payment histories and the cash workbook every month),
-     `free_rent.json`, `equity.json`. Asset management fees come from the Investor Waterfalls
+     `free_rent.json`, `equity.json`, and `reserve_policy.json` — lender reserve deposits that
+     can be requested back (Morris 2026-12-21): `{pid: {year, deposits:[{label, amount, kind:
+     replacement|tilc|insurance|tax|floor}], hold_floor, distribute_surplus}}`. finalize.py shows
+     the deposits and a "released back" amount (capped at that year's capex + TI/LC + premiums) in
+     the forecast and adds the release to the next-year cash plan; `kind: floor` (catch-up to a
+     required minimum balance) is released unless `hold_floor: true`; `distribute_surplus` lets
+     the plan's distribution absorb the change (fee first, then investors). Add a property when
+     its cash workbook shows separate deposit lines (61 S Paramus as of 12/2026).
+     The work folder is `~/fm-jobs/property-sync/work/` (investor data — never the repo). Asset management fees come from the Investor Waterfalls
      ledger, which is loaded from `0.2 FMC Executive/4. Accounting/First Mile Monthly Distro
      Checklist.xlsx` — if that file changed since the last import, update the ledger first.
    - Audit while refreshing: anything that doesn't tie (cash forecast vs balance sheet / GL,

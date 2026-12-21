@@ -208,6 +208,8 @@
       ${row('TI &amp; leasing commissions', 'tilc', '', fmtK, -1)}
       ${row('Debt service', 'debt_service', '', fmtK, -1)}
       ${row('Reserve draw / (deposit)', 'reserve_draw')}
+      ${cols.some(c => c.reserve_deposits) ? `${row('&nbsp;&nbsp;Lender reserve deposits', 'reserve_deposits', '', fmtK, -1)}
+      ${row('&nbsp;&nbsp;Deposits released back (against capex, TI/LC, insurance)', 'reserve_release')}` : ''}
       ${row('Cash flow after debt', 'cash_flow_after_debt', 'k')}
       ${uwRows()}
       ${distRow}
@@ -219,6 +221,7 @@
     if (narr.length && !opts.noNarrative)
       h += `<ul class="ps-narr">${narr.map(y => `<li><b>${y.year}</b> ${esc(y.narrative)}</li>`).join('')}</ul>`;
     const foot = [];
+    if (cols.some(c => c.reserve_deposits)) foot.push('Reserve deposits released back = lender deposits (replacement, TI/LC, insurance and tax escrows) assumed drawn back during the year against that year\'s capex, TI/LC and premiums, capped at the spend' + (cols.some(c => c.reserve_floor_held) ? '; the catch-up to the lender\'s required minimum balance is held, not released.' : '; any catch-up to a required minimum balance is assumed released too — confirm with the lender.'));
     if (cols.some(c => c._hist)) foot.push('Shaded columns are closed years: NOI from the books, distributions from the JV tax returns (Form 1065 Sch. M-2) cross-checked with the investor ledger.');
     if (noDist) foot.push('First Mile has no ownership interest here, so distributions are not shown.');
     if (cols.some(c => c.free_rent)) foot.push('Free rent = rent concessions in the books / budget (closed and budget years) or the abatements in the underwriting file (out-years); ANOI adds it back.');

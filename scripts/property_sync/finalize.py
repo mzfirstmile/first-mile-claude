@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import lit, sql  # noqa: E402
 from gl_totals import totals  # noqa: E402
 
+RESERVE_POLICY = {}   # reserve_policy.json: {pid: {year, deposits:[{label, amount, kind}], hold_floor, distribute_surplus}}
 CF_NEXT_YEAR = {}   # next_year_cf.json in the work folder: {pid: {year, revenue, opex, noi, free_rent, narrative, source}}
 NO_DISTRIBUTIONS = {"recxF4R64gbb5Sowj"}          # 575 Broadway – FM has no ownership
 SKIP_BOOKS = {"recRBRiverCentr01"}                # Red Bank: Paramount COA, not loaded by sync_gl
@@ -205,6 +206,54 @@ def apply_uw_and_capex(snap, uw, cx):
                     p[k] = i[k]
 
 
+def apply_reserve_policy(snap, d, pol):
+    """Lender reserve deposits that can be requested back (Morris 2026-12-21): replacement, TI/LC,
+    insurance and tax escrows are drawn back during the year against that year's capex, TI/LC and
+    premiums, capped at the spend. kind 'floor' = catch-up to a required minimum balance, released
+    unless hold_floor. Updates the forecast year and, when present, the next-year cash plan; with
+    distribute_surplus the plan's distribution line absorbs the change (fee first, then investors)."""
+    yr, deps = pol["year"], pol.get("deposits", [])
+    y = next((y for y in snap["data"]["years"] if y["year"] == yr), None)
+    if not y or not deps:
+        return []
+    hold = bool(pol.get("hold_floor"))
+    total = round(sum(x["amount"] for x in deps), 2)
+    rel = sum(x["amount"] for x in deps if x.get("releasable", True) and not (hold and x.get("kind") == "floor"))
+    spend = (y.get("capex") or 0) + (y.get("tilc") or 0) + sum(x["amount"] for x in deps if x.get("kind") in ("insurance", "tax"))
+    rel = round(min(rel, spend), 2)
+    y.update(reserve_deposits=total, reserve_release=rel, reserve_floor_held=hold)
+    y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0) - (y.get("debt_service") or 0)
+                                      + (y.get("reserve_draw") or 0) - total + rel, 2)
+    out = [f"{snap['property_id']} {yr}: reserve deposits {total:,.0f}, released back {rel:,.0f}" + (" (floor held)" if hold else "")]
+    cf = d / f"{snap['property_id']}_cash.json"
+    if cf.exists():
+        c = json.loads(cf.read_text()); ny = c["data"].get("next_year") or {}
+        lines = [l for l in ny.get("lines", []) if not re.search(r"deposits released", l["label"], re.I)]
+        dl = next((l for l in lines if l["label"].lower().startswith("distributions")), None)
+        at = lines.index(dl) if dl else len(lines)
+        lines.insert(at, {"label": "Reserve deposits released back against capex / TI / LC and insurance" + (" (minimum-balance catch-up held)" if hold else ""), "amount": rel})
+        surplus = round(sum(l["amount"] for l in lines), 2)
+        if dl is not None and pol.get("distribute_surplus"):
+            dist = max(0.0, round(-dl["amount"] + surplus, 2))
+            amf = y.get("amf") or 0
+            fee, inv = min(dist, amf), max(0.0, dist - amf)
+            dl["amount"] = -dist
+            dl["label"] = f"Distributions — First Mile fee {fmt_m(fee)} + investors {fmt_m(inv)}" + (f" ({fmt_m(amf - fee)} of fee deferred)" if fee < amf else "")
+            y["distribution"] = dist
+            if fee < amf:
+                y["amf_override"], y["amf_deferred"], y["amf"] = fee, round(amf - fee, 2), fee
+            else:
+                y.pop("amf_override", None); y.pop("amf_deferred", None)
+            eq = snap["data"].get("equity_basis")
+            if eq:
+                y["roe"] = round((dist - (y.get("distribution_capital") or 0) - (y.get("amf") or 0)) / eq["amount"], 4)
+            out.append(f"  distribution {dist:,.0f} (fee {fee:,.0f}, investors {inv:,.0f})")
+        ny["lines"] = lines
+        ny["surplus_shortage"] = round(sum(l["amount"] for l in lines), 2)
+        cf.write_text(json.dumps(c, indent=1, default=str))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
@@ -218,6 +267,8 @@ def main():
     eq_map = json.loads((d / "equity.json").read_text()) if (d / "equity.json").exists() else {}
     # closing_uw.json {pid: {file, version_date, irr, emx, equity, hold, years:{y:{noi,cfad}}}}:
     # the underwriting at acquisition, shown against today's numbers
+    if (d / "reserve_policy.json").exists():
+        RESERVE_POLICY.update(json.loads((d / "reserve_policy.json").read_text()))
     if (d / "next_year_cf.json").exists():
         CF_NEXT_YEAR.update(json.loads((d / "next_year_cf.json").read_text()))
     uw_map = json.loads((d / "closing_uw.json").read_text()) if (d / "closing_uw.json").exists() else {}
@@ -225,7 +276,7 @@ def main():
     cx_map = json.loads((d / "capex_status.json").read_text()) if (d / "capex_status.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json"):
             continue
         snap = json.loads(f.read_text())
         if snap.get("kind") == "stacking":
@@ -233,6 +284,9 @@ def main():
         elif snap.get("kind") == "forecast":
             warns += fix_forecast(snap, dist, fr_map, eq_map)
             apply_uw_and_capex(snap, uw_map.get(snap["property_id"]), cx_map.get(snap["property_id"]))
+            if snap["property_id"] in RESERVE_POLICY:
+                for m in apply_reserve_policy(snap, d, RESERVE_POLICY[snap["property_id"]]):
+                    print("RESERVES:", m)
         else:
             continue
         f.write_text(json.dumps(snap, indent=1))
