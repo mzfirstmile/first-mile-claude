@@ -372,6 +372,7 @@
   .rp-body{flex:1;display:grid;gap:.18in;min-height:0}
   .rp-col{display:flex;flex-direction:column;gap:.14in;min-height:0;min-width:0}
   .rp-box{border:1px solid #dde1e6;border-radius:8px;padding:.1in .14in;min-width:0}
+  .rp-plan table{width:100%;font-size:13px}.rp-plan td,.rp-plan th{padding:2px 4px;text-align:right}.rp-plan td:first-child,.rp-plan th:first-child{text-align:left}.rp-plan .pos{color:#1a7f4b;font-weight:600}.rp-plan .neg{color:#c0392b;font-weight:600}.rp-plan .ps-sub{font-size:9.5px;margin-top:3px}
   .rp-box h3{margin:0 0 .06in;font-size:13px;color:#12355b;text-transform:uppercase;letter-spacing:.04em}
   .rp-foot{font-size:9.5px;color:#8a919c;display:flex;justify-content:space-between}
   .rp-page .ps-wrap{font-size:12px}
@@ -423,13 +424,24 @@
     const kpis = `<div class="ps-wrap ps-kpis" style="gap:22px">
       <div class="ps-kpi"><b>${st ? pct(st.data.occupancy_pct) : '—'}</b><span>Occupied today</span></div>
       <div class="ps-kpi"><b>${fy ? fmtM(fy.noi) : '—'}</b><span>${curY} NOI (act + bgt)</span></div>
-      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (budget)${ny && ny.free_rent ? ' · ANOI ' + fmtM(ny.anoi) : ''}</span></div>
+      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (${ny && ny.basis === 'cash flow forecast' ? 'cash-flow fcst' : 'budget'})${ny && ny.free_rent ? ' · ANOI ' + fmtM(ny.anoi) : ''}</span></div>
       <div class="ps-kpi"><b>${cash ? fmtM(cash.data.reserves_total) : '—'}</b><span>Reserves</span></div></div>`;
+    const uo = fc && fc.data && fc.data.uw_original, rt = fc && fc.data && fc.data.returns;
+    const plan = uo && uo.irr != null ? (() => {
+      const dIrr = rt && rt.irr != null ? (rt.irr - uo.irr) * 100 : null, dEmx = rt && rt.emx != null ? rt.emx - uo.emx : null;
+      const chg = (v, f) => v == null ? '—' : `<span class="${v < 0 ? 'neg' : 'pos'}">${v >= 0 ? '+' : ''}${f(v)}</span>`;
+      return `<div class="rp-box rp-plan"><h3>Original plan vs now</h3>
+        <table class="ps-t"><tr><th></th><th>At closing</th><th>Projected now</th><th>Change</th></tr>
+        <tr><td>Levered IRR</td><td>${pct(uo.irr)}</td><td><b>${rt && rt.irr != null ? pct(rt.irr) : '—'}</b></td><td>${chg(dIrr, v => v.toFixed(1) + ' pts')}</td></tr>
+        <tr><td>Equity multiple</td><td>${(+uo.emx).toFixed(2)}x</td><td><b>${rt && rt.emx != null ? (+rt.emx).toFixed(2) + 'x' : '—'}</b></td><td>${chg(dEmx, v => v.toFixed(2) + 'x')}</td></tr>
+        ${uo.equity ? `<tr><td>Equity</td><td>${fmtM(uo.equity)}</td><td>${rt && rt.equity ? fmtM(rt.equity) : '—'}</td><td></td></tr>` : ''}</table>
+        <div class="ps-sub">Closing: ${esc(String(uo.label || '').replace(/\s*\(.*$/, ''))}. Now: ${esc((rt && rt.label) || '—')}.</div></div>`;
+    })() : '';
     const p1 = `<div class="rp-page">${head('Stacking plan, occupancy, cash & reserves')}
       <div class="rp-body" style="grid-template-columns:11.2in 1fr">
         <div class="rp-col"><div class="rp-box rp-stack" style="flex:1;overflow:hidden">${stackingHTML(st, { compact: true })}</div></div>
         <div class="rp-col">
-          <div class="rp-box">${kpis}</div>
+          <div class="rp-box">${kpis}</div>${plan}
           <div class="rp-box"><h3>Occupancy at year end</h3>${occupancyChart(fc, st, { width: 440, height: 170 })}</div>
           <div class="rp-box" style="flex:1;overflow:hidden"><h3>Cash &amp; reserves</h3>${cashHTML(cash, { compact: true })}</div>
         </div></div>${foot(1)}</div>`;

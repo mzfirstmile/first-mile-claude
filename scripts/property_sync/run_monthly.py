@@ -31,7 +31,8 @@ from common import PROJECT_DIR, PROPERTIES, SUPABASE_URL, anon_key, dropbox_root
 JOB_DIR = Path.home() / "fm-jobs/property-sync"
 STATE = JOB_DIR / "state.json"
 PARTNERS = ["mz@firstmilecap.com", "rc@firstmilecap.com", "ty@firstmilecap.com", "src@cacq.com",
-            "aalapatt@firstmilecap.com"]   # Anthony Alapatt (added 2026-12-21)
+            "aalapatt@firstmilecap.com",   # Anthony Alapatt (added 2026-12-21)
+            "rz@firstmilecap.com"]         # Rasheq Zarif (added 2026-12-21)
 MORRIS = ["mz@firstmilecap.com"]
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = 8765
@@ -190,7 +191,8 @@ def cmd_email(a):
     if not pdfs:
         sys.exit("run `pdfs` first")
     combined = pdfs[0]
-    partners = a.partners and st.get("partners_approved")
+    # --approved = Morris approved THIS send in chat; it does not set the standing flag
+    partners = a.partners and (st.get("partners_approved") or a.approved)
     if a.partners and not partners:
         print("partners_approved is not set — sending to Morris only")
     month = dt.date(y, m, 1).strftime("%B %Y")
@@ -291,7 +293,7 @@ def main():
     sub.add_parser("gl")
     sub.add_parser("pdfs")
     pf = sub.add_parser("preflight"); pf.add_argument("--no-email", action="store_true"); pf.add_argument("--ignore", action="store_true")
-    e = sub.add_parser("email"); e.add_argument("--partners", action="store_true")
+    e = sub.add_parser("email"); e.add_argument("--partners", action="store_true"); e.add_argument("--approved", action="store_true")
     d = sub.add_parser("done"); d.add_argument("--note", default="")
     a = ap.parse_args()
     {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "email": cmd_email, "done": cmd_done}[a.cmd](a)
