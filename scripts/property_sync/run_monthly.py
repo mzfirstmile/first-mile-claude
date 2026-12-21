@@ -32,7 +32,8 @@ JOB_DIR = Path.home() / "fm-jobs/property-sync"
 STATE = JOB_DIR / "state.json"
 PARTNERS = ["mz@firstmilecap.com", "rc@firstmilecap.com", "ty@firstmilecap.com", "src@cacq.com",
             "aalapatt@firstmilecap.com",   # Anthony Alapatt (added 2026-12-21)
-            "rz@firstmilecap.com"]         # Rasheq Zarif (added 2026-12-21)
+            "rz@firstmilecap.com",         # Rasheq Zarif (added 2026-12-21)
+            "ek@firstmilecap.com"]         # Ehud (Oody) Kupperman (added 2026-12-21, from January)
 MORRIS = ["mz@firstmilecap.com"]
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = 8765
