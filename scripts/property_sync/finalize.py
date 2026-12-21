@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import lit, sql  # noqa: E402
 from gl_totals import totals  # noqa: E402
 
+CF_NEXT_YEAR = {}   # next_year_cf.json in the work folder: {pid: {year, revenue, opex, noi, free_rent, narrative, source}}
 NO_DISTRIBUTIONS = {"recxF4R64gbb5Sowj"}          # 575 Broadway – FM has no ownership
 SKIP_BOOKS = {"recRBRiverCentr01"}                # Red Bank: Paramount COA, not loaded by sync_gl
 RENAMES = [(re.compile(r"^Lincoln National( Life)?(?! .*Osaic).*$", re.I), "Lincoln National Life (Osaic)")]
@@ -72,6 +73,8 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
     """ANOI = NOI + free rent (books concession lines for book years, the UW file
     otherwise); return on equity = operating distributions / contributed equity."""
     def fr_for(year, row):
+        if row.get("free_rent_override") is not None:
+            return row["free_rent_override"]
         g = gl.get(year) or gl.get(str(year)) or {}
         if pid not in SKIP_BOOKS and g.get("revenue") and row.get("basis", g.get("basis")) in ("actual", "actual+budget", "budget") \
                 and year <= cur + 1:
@@ -135,6 +138,20 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None):
             warn.append(f"{pid} {y['year']}: NOI workbook {old:,.0f} → books {y['noi']:,.0f}")
         y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0)
                                           - (y.get("debt_service") or 0) + (y.get("reserve_draw") or 0), 2)
+    ov = CF_NEXT_YEAR.get(pid)
+    if ov:   # the property's latest cash-flow workbook beats the approved budget for next year
+        for y in data["years"]:
+            if y["year"] == ov["year"]:
+                y["noi_budget"] = y.get("noi")
+                y["revenue"], y["opex"], y["noi"] = ov["revenue"], ov["opex"], ov["noi"]
+                y["basis"] = "cash flow forecast"
+                if ov.get("free_rent") is not None:
+                    y["free_rent_override"] = ov["free_rent"]
+                if ov.get("narrative"):
+                    y["narrative"] = ov["narrative"]
+                y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0)
+                                                  - (y.get("debt_service") or 0) + (y.get("reserve_draw") or 0), 2)
+                warn.append(f"{pid} {y['year']}: NOI from cash-flow workbook {ov['noi']:,.0f} (budget {y['noi_budget'] or 0:,.0f})")
     dh = {r["year"]: r for r in (dist.get(pid) or [])}
     hist = []
     for y in years:
@@ -199,12 +216,14 @@ def main():
     eq_map = json.loads((d / "equity.json").read_text()) if (d / "equity.json").exists() else {}
     # closing_uw.json {pid: {file, version_date, irr, emx, equity, hold, years:{y:{noi,cfad}}}}:
     # the underwriting at acquisition, shown against today's numbers
+    if (d / "next_year_cf.json").exists():
+        CF_NEXT_YEAR.update(json.loads((d / "next_year_cf.json").read_text()))
     uw_map = json.loads((d / "closing_uw.json").read_text()) if (d / "closing_uw.json").exists() else {}
     # capex_status.json {pid: [{project, status, paid, paid_dates, remaining, expected_pay}]}
     cx_map = json.loads((d / "capex_status.json").read_text()) if (d / "capex_status.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json"):
             continue
         snap = json.loads(f.read_text())
         if snap.get("kind") == "stacking":

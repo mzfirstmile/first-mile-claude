@@ -158,7 +158,7 @@
   }
 
   // ── forecast / annual cash flow ──
-  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', uw: 'UW' };
+  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', 'cash flow forecast': 'Cash-flow fcst', uw: 'UW' };
   function forecastColumns(fc) {
     const d = (fc && fc.data) || {};
     const hist = (d.history || []).map(h => ({ ...h, _hist: true, basis: 'actual' }));
@@ -435,7 +435,7 @@
         </div></div>${foot(1)}</div>`;
     const p2 = `<div class="rp-page">${head('Annual cash flow, 5-year NOI forecast & capital plan')}
       <div class="rp-body" style="grid-template-rows:auto 1fr">
-        <div class="rp-box"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
+        <div class="rp-box"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget or latest cash-flow forecast, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
         <div class="rp-small" style="display:grid;grid-template-columns:1.25fr 1fr;gap:.18in;min-height:0">
           <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc, { compact: true })}</div>
           <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? splitPlan(planRows(cash.data, fc) + (cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : '')) : '<div class="ps-sub">No next-year cash plan on file.</div>'}
