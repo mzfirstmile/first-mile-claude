@@ -373,11 +373,11 @@
   .rp-col{display:flex;flex-direction:column;gap:.14in;min-height:0;min-width:0}
   .rp-box{border:1px solid #dde1e6;border-radius:8px;padding:.1in .14in;min-width:0}
   .rp-plan table{width:100%;font-size:13px}.rp-plan td,.rp-plan th{padding:2px 4px;text-align:right}.rp-plan td:first-child,.rp-plan th:first-child{text-align:left}.rp-plan .pos{color:#1a7f4b;font-weight:600}.rp-plan .neg{color:#c0392b;font-weight:600}.rp-plan .ps-sub{font-size:9.5px;margin-top:3px}
-  .pf-t{width:100%;border-collapse:collapse;font-size:15px}.pf-t th{font-size:11.5px;color:#5b6472;font-weight:600;text-align:right;padding:4px 6px;border-bottom:1.5px solid #12355b}.pf-t tr.pf-g th{border-bottom:none;text-align:center;color:#12355b;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .pf-t{width:100%;border-collapse:collapse;font-size:14px}.pf-t th{font-size:11.5px;color:#5b6472;font-weight:600;text-align:right;padding:4px 6px;border-bottom:1.5px solid #12355b}.pf-t tr.pf-g th{border-bottom:none;text-align:center;color:#12355b;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
   .pf-t td{padding:5px 6px;text-align:right;border-bottom:1px solid #e3e6ea;white-space:nowrap}.pf-t td:first-child,.pf-t th:first-child{text-align:left}.pf-name img{height:.42in;width:.62in;object-fit:cover;border-radius:4px;vertical-align:middle;margin-right:.1in}
-  .pf-big{font-size:21px;font-weight:700;color:#12355b}.pf-mut{color:#6b7280}.pf-t .pos,.pf-bar .pos{color:#1a7f4b;font-weight:600}.pf-t .neg{color:#c0392b;font-weight:600}
+  .pf-roe{font-size:17px;font-weight:700;color:#1a7f4b}.pf-big{font-size:21px;font-weight:700;color:#12355b}.pf-mut{color:#6b7280}.pf-t .pos,.pf-bar .pos{color:#1a7f4b;font-weight:600}.pf-t .neg{color:#c0392b;font-weight:600}
   .pf-bar{display:flex;align-items:center;margin:.02in 0}.pf-bl{width:2.1in;font-size:12.5px;font-weight:600}.pf-bt{flex:1;font-size:12px;line-height:1.05}.pf-b{display:inline-block;height:.12in;vertical-align:middle;border-radius:2px;margin:1px .06in 1px 0}.pf-b0{background:#c7ccd3}.pf-b1{background:#2a6db0}
-  .pf-notes ul{margin:0;padding-left:16px;font-size:11.5px;line-height:1.35}.pf-notes li{margin:0 0 4px}
+  .pf-notes ul{margin:0;padding-left:16px;font-size:10.5px;line-height:1.3}.pf-notes li{margin:0 0 2px}
   .rp-box h3{margin:0 0 .06in;font-size:13px;color:#12355b;text-transform:uppercase;letter-spacing:.04em}
   .rp-foot{font-size:9.5px;color:#8a919c;display:flex;justify-content:space-between}
   .rp-page .ps-wrap{font-size:12px}
@@ -477,7 +477,7 @@
       const c = document.createElement('canvas'); c.width = w; c.height = Math.round(img.naturalHeight * w / img.naturalWidth);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       g.drawImage(img, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.8);
+      return c.toDataURL('image/jpeg', 0.7);
     } catch (e) { return url; }
   }
   // Portfolio summary: projected IRR / EMx vs the closing plan for every property, first page of the combined PDF.
@@ -495,8 +495,10 @@
       return { name: it.meta.name, photo: it.meta.photo, uo, rt, eq, occ: st && st.data.occupancy_pct,
         noi0: cy.noi, noi1: ny.noi, cf1: ny.cash_flow_after_debt,
         dist0: d.no_distributions ? null : d.distributed_ytd && d.distributed_ytd.amount,
-        dist1: d.no_distributions ? null : (ny.distribution != null ? ny.distribution - (ny.amf || 0) : null),
-        roe1: d.no_distributions ? null : ny.roe, noDist: d.no_distributions };
+        gross1: d.no_distributions || ny.distribution == null ? null : ny.distribution - (ny.distribution_capital || 0),
+        amf1: d.no_distributions ? null : (ny.amf || 0),
+        dist1: d.no_distributions ? null : (ny.distribution != null ? ny.distribution - (ny.distribution_capital || 0) - (ny.amf || 0) : null),
+        roeEq: d.equity_basis && d.equity_basis.amount, roe1: d.no_distributions ? null : ny.roe, noDist: d.no_distributions };
     });
     const chg = (a, b, f) => a == null || b == null ? '' : Math.abs(b - a) < 0.005 ? '<span class="pf-mut">no change</span>' : `<span class="${b - a < 0 ? 'neg' : 'pos'}">${b - a >= 0 ? '+' : ''}${f(b - a)}</span>`;
     const tr = rows.map(r => `<tr>
@@ -506,8 +508,11 @@
       <td class="pf-big">${r.rt ? x(r.rt.emx) : '—'}</td><td class="pf-mut">${r.uo ? x(r.uo.emx) : '—'}</td><td>${r.uo && r.rt ? chg(+r.uo.emx, +r.rt.emx, v => v.toFixed(2) + 'x') : ''}</td>
       <td>${r.occ != null ? pct(r.occ) : '—'}</td><td>${fmtM(r.noi0)}</td><td>${fmtM(r.noi1)}</td>
       <td class="${r.cf1 < 0 ? 'neg' : ''}">${r.cf1 != null ? fmtM(r.cf1) : '—'}</td>
-      <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td><td>${r.noDist ? 'n/a' : (r.dist1 != null ? fmtM(r.dist1) : '—')}</td>
-      <td>${r.roe1 != null ? pct(r.roe1) : (r.noDist ? 'n/a' : '—')}</td></tr>`).join('');
+      <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td>
+      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">no First Mile ownership</td>' : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
+      <td>${fmtM(r.gross1)}</td><td class="pf-mut">${r.roeEq ? pct(r.gross1 / r.roeEq) : '—'}</td>
+      <td class="pf-mut">${r.amf1 ? '(' + fmtM(r.amf1) + ')' : '$0'}</td>
+      <td><b>${fmtM(r.dist1)}</b></td><td class="pf-roe">${r.roeEq ? pct(r.dist1 / r.roeEq) : '—'}</td>`}</tr>`).join('');
     // paired bars: closing vs projected IRR
     const withIrr = rows.filter(r => r.rt || r.uo), max = Math.max(0.2, ...withIrr.map(r => Math.max(r.rt ? r.rt.irr : 0, r.uo ? r.uo.irr : 0)));
     const bw = 5.2;  // inches for the longest bar
@@ -521,16 +526,16 @@
         <div class="r"><b>Monthly property snapshot — ${esc(month)}</b><br>Prepared ${esc(asOf)} · First Mile Capital · Confidential</div></div>
       <div class="rp-body" style="grid-template-rows:auto 1fr;gap:.16in">
         <div class="rp-box"><table class="pf-t">
-          <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="4">Operations</th><th colspan="3">Distributions to investors</th></tr>
+          <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="4">Operations</th><th></th><th colspan="5">${curY + 1} plan — gross, First Mile fee, net to investors</th></tr>
           <tr><th>Property</th><th>Equity (UW)</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Projected now</th><th>At closing</th><th>Change</th>
-            <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; capital</th><th>${curY} YTD</th><th>${curY + 1} plan</th><th>${curY + 1} return on equity</th></tr>
+            <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; cap.</th><th>${curY} distributed YTD (net)</th><th>Gross distribution</th><th>Gross RoE</th><th>Asset mgmt fee</th><th>Net to investors</th><th>Net RoE</th></tr>
           ${tr}</table></div>
         <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:.18in;min-height:0">
           <div class="rp-box"><h3>Levered IRR — at closing (grey) vs projected now (blue)</h3>${bars}</div>
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
             <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
-            <li>Distributions are shown net of First Mile's asset-management fee. 575 Broadway has no First Mile ownership, so no distributions or returns are shown.</li>
+            <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity on the property's books (the base used throughout this report). 575 Broadway has no First Mile ownership, so no distributions or returns are shown.</li>
             ${notes}</ul></div>
         </div></div>
       <div class="rp-foot"><span>Detail for each property follows (two pages each).</span><span>Portfolio summary</span></div></div>`;
