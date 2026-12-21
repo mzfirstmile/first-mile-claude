@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import lit, sql  # noqa: E402
 from gl_totals import totals  # noqa: E402
 
 NO_DISTRIBUTIONS = {"recxF4R64gbb5Sowj"}          # 575 Broadway – FM has no ownership
@@ -50,6 +51,23 @@ def fmt_m(v):
     return f"${v/1e6:.2f}M" if abs(v) >= 1e6 else f"${v/1e3:,.0f}K"
 
 
+def amf_by_year(pid, cur):
+    """Asset management fees from the Investor Waterfalls ledger (imported from the Monthly Distro
+    Checklist, 0.2 FMC Executive/4. Accounting). {year: amount} for cur..cur+4; {} if none."""
+    rows = sql("select v.slug, v.status, extract(month from l.period)::int m, sum(l.amount) a "
+               "from iw_vehicles v join iw_ledger l on l.vehicle_id=v.id and l.entry_type='amf_paid' and l.status='actual' "
+               f"where v.property_id={lit(pid)} and extract(year from l.period)={cur} group by 1,2,3")
+    if not rows:
+        return {}
+    ytd = sum(float(r["a"]) for r in rows)
+    last_m = max(r["m"] for r in rows)
+    monthly = sum(float(r["a"]) for r in rows if r["m"] == last_m and r["status"] == "active")
+    out = {cur: round(ytd + monthly * (12 - last_m))}
+    for y in range(cur + 1, cur + 6):
+        out[y] = round(monthly * 12)
+    return out
+
+
 def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
     """ANOI = NOI + free rent (books concession lines for book years, the UW file
     otherwise); return on equity = operating distributions / contributed equity."""
@@ -68,7 +86,12 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
     for y in data["years"]:
         if y["year"] == cur + 1 and y.get("free_rent"):
             note = f" Free rent of {fmt_m(y['free_rent'])} is in this NOI; ANOI with it added back is {fmt_m(y['anoi'])}."
-            y["narrative"] = re.sub(r" Free rent of \$[^.]*\.\d*[MK]? is in this NOI;[^.]*\.\d*[MK]?\.", "", y.get("narrative") or "") + note
+            y["narrative"] = re.sub(r"\s*Free rent of \$[\d.,]+[MK]? is in this NOI; ANOI with it added back is \$[\d.,]+[MK]?\.", "", y.get("narrative") or "") + note
+    amf = {} if data.get("no_distributions") else amf_by_year(pid, cur)
+    for y in data["years"]:
+        y.pop("amf", None)
+        if y["year"] in amf and y["year"] >= cur:
+            y["amf"] = amf[y["year"]]
     data.pop("equity_basis", None)
     if not eq or data.get("no_distributions"):
         return
@@ -85,7 +108,8 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
             op = ytd["amount"] - (ytd.get("capital") or 0) - (ytd.get("amf_included") or 0)
             y["roe"], y["roe_ytd"] = round(op / amt, 4), True
         elif y.get("distribution") is not None:
-            y["roe"] = round((y["distribution"] - (y.get("distribution_capital") or 0)) / amt, 4)
+            # plan distributions are property-level (before the asset management fee) → investors' net
+            y["roe"] = round((y["distribution"] - (y.get("distribution_capital") or 0) - (y.get("amf") or 0)) / amt, 4)
 
 
 def fix_forecast(d, dist, fr_map=None, eq_map=None):
@@ -138,6 +162,30 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None):
     return warn
 
 
+def apply_uw_and_capex(snap, uw, cx):
+    data = snap["data"]
+    data.pop("uw_original", None)
+    if uw and uw.get("irr") is not None:
+        yrs = {}
+        for y, v in (uw.get("years") or {}).items():
+            if isinstance(v, dict) and (v.get("noi") is not None or v.get("cfad") is not None):
+                yrs[str(y)] = {"noi": v.get("noi"), "cfad": v.get("cfad")}
+        data["uw_original"] = {"label": f"{Path(uw.get('file') or '').name} ({uw.get('version_date') or ''})".strip(),
+                               "irr": uw["irr"], "emx": uw.get("emx"), "equity": uw.get("equity"),
+                               "hold": uw.get("hold"), "years": yrs}
+    projects = (data.get("capex_plan") or {}).get("projects") or []
+    norm = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())[:40]
+    by = {norm(i.get("project")): i for i in (cx or [])}
+    for p in projects:
+        for k in ("status", "paid", "paid_dates", "remaining", "expected_pay"):
+            p.pop(k, None)
+        i = by.get(norm(p.get("project")))
+        if i:
+            for k in ("status", "paid", "paid_dates", "remaining", "expected_pay"):
+                if i.get(k) is not None:
+                    p[k] = i[k]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
@@ -149,15 +197,21 @@ def main():
     # from the books — both live in the work folder (never the repo)
     fr_map = json.loads((d / "free_rent.json").read_text()) if (d / "free_rent.json").exists() else {}
     eq_map = json.loads((d / "equity.json").read_text()) if (d / "equity.json").exists() else {}
+    # closing_uw.json {pid: {file, version_date, irr, emx, equity, hold, years:{y:{noi,cfad}}}}:
+    # the underwriting at acquisition, shown against today's numbers
+    uw_map = json.loads((d / "closing_uw.json").read_text()) if (d / "closing_uw.json").exists() else {}
+    # capex_status.json {pid: [{project, status, paid, paid_dates, remaining, expected_pay}]}
+    cx_map = json.loads((d / "capex_status.json").read_text()) if (d / "capex_status.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json"):
             continue
         snap = json.loads(f.read_text())
         if snap.get("kind") == "stacking":
             fix_stacking(snap)
         elif snap.get("kind") == "forecast":
             warns += fix_forecast(snap, dist, fr_map, eq_map)
+            apply_uw_and_capex(snap, uw_map.get(snap["property_id"]), cx_map.get(snap["property_id"]))
         else:
             continue
         f.write_text(json.dumps(snap, indent=1))

@@ -203,7 +203,7 @@ def cmd_email(a):
              "prior years' distributions, the 5-year NOI forecast and the capital plan).</p>")
     if not partners:
         intro = ("<p><b>Review copy — this went to Morris only.</b> Reply to approve sending it to the partners.</p>" + intro)
-    if rows:
+    if rows and not partners:  # books-through table is for Morris's review copy only
         intro += f'<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px"><tr><th>Property</th><th>{dt.date(y, m, 1):%B} books</th><th>Actuals through</th></tr>{rows}</table>'
     intro += f'<p>The same view is on the portal: <a href="https://admin.firstmilecap.com/#financials">Property Financials</a>.</p>'
     total = sum(f.stat().st_size for f in [combined])
@@ -225,16 +225,76 @@ def cmd_done(a):
     print("logged", tkey(y, m))
 
 
+def preflight_gaps(y, m):
+    """Inputs the snapshot needs for month (y, m). Returns [(property, what's missing, where to put it)]."""
+    gaps = []
+    names = {p["id"]: p["name"] for p in PROPERTIES}
+    acts = {r["property_id"]: r["m"] for r in sql(f"select property_id, max(month) m from actuals_line_items where year={y} group by 1")}
+    bud = {(r["property_id"], r["year"]) for r in sql(f"select distinct property_id, year from budget_line_items where year in ({y},{y + 1})")}
+    bs = {r["property_id"]: r["p"] for r in sql("select property_id, max(period) p from balance_sheet_items group by 1")}
+    dist = {r["property_id"]: r["p"] for r in sql(
+        "select v.property_id, max(l.period) p from iw_vehicles v join iw_ledger l on l.vehicle_id=v.id "
+        "where v.kind='equity_jv' and v.status='active' and v.property_id is not null and l.status='actual' "
+        "and l.entry_type in ('distribution','amf_paid','return_of_capital') group by 1")}
+    active_jv = {r["property_id"] for r in sql(
+        "select distinct property_id from iw_vehicles where kind='equity_jv' and status='active' and property_id is not null")}
+    fc = {r["property_id"]: r for r in sql(
+        "select distinct on (property_id) property_id, as_of, data->'uw_original' uw from property_snapshots "
+        "where kind='forecast' order by property_id, as_of desc")}
+    want = f"{y}-{m:02d}"
+    for p in SYNCED:
+        pid, n = p["id"], p["name"]
+        if (acts.get(pid) or 0) < m:
+            last = acts.get(pid)
+            gaps.append((n, f"{dt.date(y, m, 1):%B} books not found (actuals through {dt.date(y, last, 1):%B} only)" if last else f"no {y} actuals",
+                         "Yardi Budget Comparison (xlsx or pdf) for the month in the property's Accounting folder"))
+        if (bs.get(pid) or "") < want:
+            gaps.append((n, f"{dt.date(y, m, 1):%B} balance sheet not found (latest {bs.get(pid) or 'none'})",
+                         "Yardi Balance Sheet for the month in the property folder"))
+        for yr in (y, y + 1):
+            if (pid, yr) not in bud:
+                gaps.append((n, f"no approved {yr} budget loaded", f"Budgets/{yr} Budgets/<property> in 0. Overall Property Management"))
+    for pid in active_jv:
+        if (dist.get(pid) or "") < want:
+            gaps.append((names.get(pid, pid), f"no distribution / AMF recorded for {dt.date(y, m, 1):%B} (last {dist.get(pid) or 'none'})",
+                         "AppFolio distribution batch for the month (or tell me nothing was paid)"))
+    for p in PROPERTIES:
+        r = fc.get(p["id"])
+        if r and not r.get("uw") and p["id"] != "recxF4R64gbb5Sowj":   # 575: asset management only, no acquisition UW
+            gaps.append((p["name"], "no closing underwriting on file to compare against", "the at-closing UW model in the property's UW folder"))
+    return gaps
+
+
+def cmd_preflight(a):
+    y, m = target_month()
+    gaps = preflight_gaps(y, m)
+    st = load_state(); s = st.setdefault(tkey(y, m), {})
+    s["preflight"] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "gaps": gaps}
+    if gaps and not a.no_email:
+        rows = "".join(f"<tr><td>{n}</td><td>{w}</td><td>{h}</td></tr>" for n, w, h in gaps)
+        html = (f"<p>Before I build the {dt.date(y, m, 1):%B %Y} property snapshots, these inputs are missing. "
+                "Reply here once they're in Dropbox (or tell me to go ahead without them, or that a property paid nothing) "
+                "and I'll build and send the snapshots.</p>"
+                '<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px">'
+                f"<tr><th>Property</th><th>Missing</th><th>Where it should come from</th></tr>{rows}</table>")
+        send_email(MORRIS, f"Property audit — missing inputs for the {dt.date(y, m, 1):%B %Y} snapshots", html + SIGNATURE)
+        s["preflight"]["emailed"] = True
+    save_state(st)
+    print(json.dumps({"target": tkey(y, m), "gaps": gaps}, indent=1))
+    sys.exit(2 if gaps and not a.ignore else 0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("should-run")
     sub.add_parser("gl")
     sub.add_parser("pdfs")
+    pf = sub.add_parser("preflight"); pf.add_argument("--no-email", action="store_true"); pf.add_argument("--ignore", action="store_true")
     e = sub.add_parser("email"); e.add_argument("--partners", action="store_true")
     d = sub.add_parser("done"); d.add_argument("--note", default="")
     a = ap.parse_args()
-    {"should-run": cmd_should_run, "gl": cmd_gl, "pdfs": cmd_pdfs, "email": cmd_email, "done": cmd_done}[a.cmd](a)
+    {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "email": cmd_email, "done": cmd_done}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -175,14 +175,29 @@
     const row = (label, key, cls = '', fmt = fmtK, sign = 1) =>
       `<tr class="${cls}"><td>${label}</td>${cols.map(c => cell(c, c[key] == null ? null : sign * c[key], fmt)).join('')}</tr>`;
     const head = `<thead><tr><th>$ thousands</th>${cols.map(c => `<th class="${c._hist ? 'hist' : ''}">${c.year}${c.year === cur ? '' : ''}<span class="b">${BASIS[c.basis] || esc(c.basis || '')}${c.year === cur && c.actual_months && c.actual_months.length ? ' (' + c.actual_months.length + ' mo)' : ''}</span></th>`).join('')}</tr></thead>`;
+    const uo = d.uw_original, uy = (uo && uo.years) || {};
+    const uwRows = () => !uo ? '' : [['Underwritten NOI at closing (variance)', 'noi', c => c.noi], ['Underwritten cash flow after debt (variance)', 'cfad', c => c.cash_flow_after_debt]]
+      .map(([label, k, cur]) => `<tr class="uw"><td>${label}</td>${cols.map(c => {
+        const u = uy[c.year] && uy[c.year][k], cls = c._hist ? 'hist' : '';
+        if (u == null) return `<td class="${cls}">—</td>`;
+        const v = cur(c);
+        if (v == null || !u) return `<td class="${cls}">${fmtK(u)}</td>`;
+        const dv = (v - u) / Math.abs(u) * 100;
+        return `<td class="${cls}">${fmtK(u)} <span style="color:${dv < 0 ? '#b42318' : '#1b7a43'};font-size:.85em">${dv >= 0 ? '+' : ''}${dv.toFixed(0)}%</span></td>`;
+      }).join('')}</tr>`).join('');
+    // AMF first, then what investors netted after it, then return on equity on that net
+    const ytd = d.distributed_ytd;
+    const amfOf = c => c._hist ? c.amf : (c.year === cur && ytd && ytd.amf_included != null ? ytd.amf_included : c.amf);
+    const netOf = c => {
+      if (c._hist) return c.distributed;
+      if (c.year === cur && ytd && ytd.amount != null) return ytd.amount - (ytd.amf_included || 0);
+      return c.distribution == null ? null : c.distribution - (c.amf || 0);
+    };
+    const tag = c => !c._hist && c.year === cur && ytd ? ' <span class="ps-pill">YTD</span>' : (!c._hist ? ' <span class="ps-pill">plan</span>' : '');
     const distRow = noDist ? '' :
-      `<tr class="d"><td>${'Distributed to investors'}</td>${cols.map(c => {
-        const v = c._hist ? c.distributed : (c.year === cur && d.distributed_ytd && d.distributed_ytd.amount != null ? d.distributed_ytd.amount : c.distribution);
-        const lab = !c._hist && c.year === cur && d.distributed_ytd ? ' <span class="ps-pill">YTD</span>' : (!c._hist && v != null ? ' <span class="ps-pill">plan</span>' : '');
-        return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + lab}</td>`;
-      }).join('')}</tr>
-      ${d.equity_basis ? `<tr><td>&nbsp;&nbsp;Return on equity</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.roe == null ? '—' : pct(c.roe) + (c.roe_ytd ? ' <span class="ps-pill">YTD</span>' : '')}</td>`).join('')}</tr>` : ''}
-      <tr><td>Asset mgmt fee paid</td>${cols.map(c => cell(c, c._hist ? c.amf : null)).join('')}</tr>`;
+      `<tr><td>Asset mgmt fee paid</td>${cols.map(c => { const v = amfOf(c); return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + tag(c)}</td>`; }).join('')}</tr>
+      <tr class="d"><td>Distributed to investors (net of the fee)</td>${cols.map(c => { const v = netOf(c); return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + tag(c)}</td>`; }).join('')}</tr>
+      ${d.equity_basis ? `<tr><td>&nbsp;&nbsp;Return on equity</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.roe == null ? '—' : pct(c.roe) + (c.roe_ytd ? ' <span class="ps-pill">YTD</span>' : '')}</td>`).join('')}</tr>` : ''}`;
     let h = `<div class="ps-wrap"><table class="ps-t">${head}<tbody>
       ${row('Revenue', 'revenue')}
       ${row('Operating expenses', 'opex', '', fmtK, -1)}
@@ -194,6 +209,7 @@
       ${row('Debt service', 'debt_service', '', fmtK, -1)}
       ${row('Reserve draw / (deposit)', 'reserve_draw')}
       ${row('Cash flow after debt', 'cash_flow_after_debt', 'k')}
+      ${uwRows()}
       ${distRow}
       <tr><td>Year-end occupancy</td>${cols.map(c => {
         let v = c.occupancy_pct; if (c._hist && v == null) { const o = (d.occupancy_history || []).find(x => x.year === c.year); v = o && o.occupancy_pct; }
@@ -206,8 +222,9 @@
     if (cols.some(c => c._hist)) foot.push('Shaded columns are closed years: NOI from the books, distributions from the JV tax returns (Form 1065 Sch. M-2) cross-checked with the investor ledger.');
     if (noDist) foot.push('First Mile has no ownership interest here, so distributions are not shown.');
     if (cols.some(c => c.free_rent)) foot.push('Free rent = rent concessions in the books / budget (closed and budget years) or the abatements in the underwriting file (out-years); ANOI adds it back.');
-    if (d.equity_basis) foot.push(`Return on equity = operating distributions ÷ ${fmtM(d.equity_basis.amount)} contributed equity${d.equity_basis.label ? ' (' + esc(d.equity_basis.label) + ')' : ''}; sale proceeds and return of capital are excluded${d.distributed_ytd && d.distributed_ytd.amf_included ? ', as is the asset management fee in the YTD figure' : ''}.`);
+    if (d.equity_basis) foot.push(`Return on equity = operating distributions ÷ ${fmtM(d.equity_basis.amount)} contributed equity${d.equity_basis.label ? ' (' + esc(d.equity_basis.label) + ')' : ''}; distributions are shown after the asset management fee (fees from the Monthly Distro Checklist; future years at the current monthly rate); sale proceeds and return of capital are excluded.`);
     if (d.uw_label) foot.push(`Out-years: ${esc(d.uw_label)}${d.adjustments && d.adjustments.length ? `, adjusted for ${d.adjustments.length} lease change${d.adjustments.length > 1 ? 's' : ''} since it was saved` : ''}.`);
+    if (uo && uo.irr != null) foot.push(`Underwriting at closing (${esc(uo.label || uo.file || '')}): ${pct(uo.irr)} IRR, ${(+uo.emx || 0).toFixed(2)}x${uo.equity ? ' on ' + fmtM(uo.equity) + ' equity' : ''}${d.returns && d.returns.irr != null ? ` — now projected ${pct(d.returns.irr)} / ${(+d.returns.emx || 0).toFixed(2)}x (${d.returns.irr >= uo.irr ? '+' : ''}${((d.returns.irr - uo.irr) * 100).toFixed(1)} pts IRR)` : ''}.`);
     if (d.returns && d.returns.irr != null) foot.push(`${esc(d.returns.label || 'Projected')} returns: ${pct(d.returns.irr)} IRR, ${(+d.returns.emx || 0).toFixed(2)}x${d.returns.equity ? ' on ' + fmtM(d.returns.equity) + ' equity' : ''}.`);
     if (foot.length) h += `<div class="ps-note">${foot.join(' ')}</div>`;
     if (!opts.compact && d.adjustments && d.adjustments.length)
@@ -240,13 +257,38 @@
   }
 
   // ── capex plan ──
-  function capexHTML(fc) {
+  // paid / not-paid status for a capital-plan item (filled by the monthly audit)
+  function payStatus(p) {
+    const st = (p.status || '').toLowerCase();
+    if (!st) return '';
+    const ep = String(p.expected_pay || '');
+    const mm = ep.match(/(20\d\d)-(\d\d)/);
+    const due = !ep ? '' : ' · due ' + esc(mm ? new Date(+mm[1], +mm[2] - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : ep.split(/[;(,]/)[0].slice(0, 22));
+    if (st === 'paid') return `<span class="ps-pill" style="background:#e7f5ec;color:#1b7a43">Paid${p.paid_dates ? ' ' + esc(String(p.paid_dates).split(/[;(]/)[0].slice(0, 22)) : ''}</span>`;
+    if (st === 'partly paid') return `<span class="ps-pill" style="background:#fff4e0;color:#9a5b00">Paid ${fmtD(p.paid)} of ${fmtD(p.amount)}${due}</span>`;
+    if (st === 'not paid') return `<span class="ps-pill">Not paid${due}</span>`;
+    return `<span class="ps-pill">${esc(p.status)}${due}</span>`;
+  }
+  function capexHTML(fc, opts = {}) {
     injectCss();
     const cp = fc && fc.data && fc.data.capex_plan;
     if (!cp || !(cp.projects || []).length) return `<div class="ps-sub">No capital plan in the budget.</div>`;
-    return `<div class="ps-wrap"><table class="ps-t"><thead><tr><th>${esc(cp.year)} project</th><th style="text-align:left">Type</th><th style="text-align:left">Timing</th><th>Amount</th></tr></thead><tbody>
-      ${cp.projects.map(p => `<tr><td style="white-space:normal">${esc(p.project)}${p.note ? `<div class="ps-note" style="margin:0">${esc(p.note)}</div>` : ''}</td><td style="text-align:left">${esc(p.category || '')}</td><td style="text-align:left">${esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`).join('')}
-      <tr class="k"><td>Total</td><td></td><td></td><td>${fmtD(cp.total != null ? cp.total : cp.projects.reduce((a, p) => a + (+p.amount || 0), 0))}</td></tr>
+    const hasSt = cp.projects.some(p => p.status);
+    const totalAmt = cp.total != null ? cp.total : cp.projects.reduce((a, p) => a + (+p.amount || 0), 0);
+    const remainingAmt = cp.projects.reduce((a, p) => a + (p.remaining != null ? +p.remaining : (p.status === 'paid' ? 0 : +p.amount || 0)), 0);
+    if (opts.compact) {   // printed page: project · type · status · amount, two columns when long
+      const half = cp.projects.length > 8 ? Math.ceil(cp.projects.length / 2) : cp.projects.length;
+      const short = p => { const t = payStatus(p).replace(/>Not paid · due /, '>Due ').replace(/>Not paid</, '>Not paid<'); return t; };
+      const tbl = list => `<table class="ps-t" style="flex:1;min-width:0;table-layout:fixed"><colgroup><col><col style="width:1.25in"><col style="width:.85in"></colgroup><thead><tr><th>${esc(cp.year)} project</th>${hasSt ? '<th style="text-align:left">Status</th>' : '<th style="text-align:left">Timing</th>'}<th>Amount</th></tr></thead><tbody>
+        ${list.map(p => `<tr><td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(p.project)}">${esc(p.project)}</td><td style="text-align:left">${hasSt ? short(p) : esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`).join('')}</tbody></table>`;
+      return `<div class="ps-wrap"><div style="display:flex;gap:.14in;align-items:flex-start">${tbl(cp.projects.slice(0, half))}${half < cp.projects.length ? tbl(cp.projects.slice(half)) : ''}</div>
+        <table class="ps-t" style="margin-top:4px"><tr class="k"><td>Total</td><td>${fmtD(totalAmt)}</td></tr>${hasSt ? `<tr><td>Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>` : ''}</table></div>`;
+    }
+    const remaining = cp.projects.reduce((a, p) => a + (p.remaining != null ? +p.remaining : (p.status === 'paid' ? 0 : +p.amount || 0)), 0);
+    return `<div class="ps-wrap"><table class="ps-t"><thead><tr><th>${esc(cp.year)} project</th><th style="text-align:left">Type</th><th style="text-align:left">Timing</th>${hasSt ? '<th style="text-align:left">Status</th>' : ''}<th>Amount</th></tr></thead><tbody>
+      ${cp.projects.map(p => `<tr><td style="white-space:normal">${esc(p.project)}${p.note && !opts.compact ? `<div class="ps-note" style="margin:0">${esc(p.note)}</div>` : ''}</td><td style="text-align:left">${esc(p.category || '')}</td><td style="text-align:left">${esc(p.timing || '')}</td>${hasSt ? `<td style="text-align:left;white-space:normal">${payStatus(p)}</td>` : ''}<td>${fmtD(p.amount)}</td></tr>`).join('')}
+      <tr class="k"><td>Total</td><td></td><td></td>${hasSt ? '<td></td>' : ''}<td>${fmtD(cp.total != null ? cp.total : cp.projects.reduce((a, p) => a + (+p.amount || 0), 0))}</td></tr>
+      ${hasSt ? `<tr><td>Still to pay</td><td></td><td></td><td></td><td>${fmtD(remaining)}</td></tr>` : ''}
     </tbody></table></div>`;
   }
 
@@ -335,9 +377,15 @@
   .rp-page .ps-wrap{font-size:12px}
   .rp-page .ps-floor{min-height:70px}
   .rp-page .ps-s .t{font-size:11.5px}.rp-page .ps-s .r{font-size:12px}
-  .rp-page table.ps-t{font-size:12.5px}
-  .rp-page table.ps-t th,.rp-page table.ps-t td{padding:5px 8px}
-  .rp-page .ps-narr li{font-size:12.5px}
+  .rp-page table.ps-t{font-size:11.5px}
+  .rp-page table.ps-t th,.rp-page table.ps-t td{padding:3px 8px}
+  .rp-page table.ps-t .ps-note{font-size:10px;line-height:1.2}
+  .rp-page .ps-pill{font-size:8.5px}
+  .rp-page .ps-narr li{font-size:11px;line-height:1.3;margin:1px 0}
+  .rp-page .ps-foot,.rp-page .ps-wrap > .ps-sub:last-child{font-size:9px;line-height:1.25}
+  .rp-small table.ps-t td{white-space:nowrap}
+  .rp-small table.ps-t{font-size:10.5px}.rp-small table.ps-t td,.rp-small table.ps-t th{padding:2px 6px}
+  .rp-small table.ps-t td:first-child{white-space:normal;line-height:1.15}
   .rp-stack .ps-wrap{height:100%;display:flex;flex-direction:column}
   .rp-stack .ps-floors{flex:1;min-height:0}
   .rp-stack .ps-floor{flex:1 1 0;max-height:1.5in;min-height:.5in}
@@ -345,13 +393,20 @@
   .rp-stack .ps-bldg{margin:6px 0 4px;font-size:12px}
   .rp-stack .ps-s .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
   .rp-stack .ps-s .m{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-  .rp-small table.ps-t{font-size:11px}
-  .rp-small table.ps-t th,.rp-small table.ps-t td{padding:2.5px 6px}
+  .rp-small table.ps-t{font-size:10px}
+  .rp-small table.ps-t th,.rp-small table.ps-t td{padding:1.5px 6px}
   .rp-small .ps-narr li{font-size:11px}
   .noprint{position:fixed;top:10px;right:10px}
   @media print{.noprint{display:none}}
   @media screen{body{background:#e9ecef}.rp-page{background:#fff;margin:.3in auto;padding:.35in;width:17in;height:11in;box-shadow:0 2px 12px rgba(0,0,0,.15)}}
   `;
+  // long cash plans print as two side-by-side tables
+  function splitPlan(rowsHtml) {
+    const rows = rowsHtml.split('</tr>').filter(r => r.trim()).map(r => r + '</tr>');
+    if (rows.length <= 11) return `<table class="ps-t">${rows.join('')}</table>`;
+    const h = Math.ceil(rows.length / 2);
+    return `<div style="display:flex;gap:.12in;align-items:flex-start"><table class="ps-t" style="flex:1">${rows.slice(0, h).join('')}</table><table class="ps-t" style="flex:1">${rows.slice(h).join('')}</table></div>`;
+  }
   function reportHTML(snap, meta = {}) {
     const st = snap.stacking, fc = snap.forecast, cash = snap.cash;
     const asOf = (fc && fc.as_of) || (st && st.as_of) || new Date().toISOString().slice(0, 10);
@@ -381,9 +436,9 @@
     const p2 = `<div class="rp-page">${head('Annual cash flow, 5-year NOI forecast & capital plan')}
       <div class="rp-body" style="grid-template-rows:auto 1fr">
         <div class="rp-box"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
-        <div class="rp-small" style="display:grid;grid-template-columns:1fr 1fr;gap:.18in;min-height:0">
-          <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc)}</div>
-          <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? `<table class="ps-t">${planRows(cash.data, fc)}${cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : ''}</table>` : '<div class="ps-sub">No next-year cash plan on file.</div>'}
+        <div class="rp-small" style="display:grid;grid-template-columns:1.25fr 1fr;gap:.18in;min-height:0">
+          <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc, { compact: true })}</div>
+          <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? splitPlan(planRows(cash.data, fc) + (cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : '')) : '<div class="ps-sub">No next-year cash plan on file.</div>'}
             ${fc && fc.data && (fc.data.adjustments || []).length ? `<h3 style="margin-top:.12in">Changes vs. the underwriting file</h3><ul class="ps-narr">${fc.data.adjustments.map(a => `<li><b>${a.year}</b> ${fmtK(a.noi_delta)} NOI — ${esc(a.reason)}</li>`).join('')}</ul>` : ''}
           </div></div>
       </div>${foot(2)}</div>`;

@@ -825,7 +825,8 @@ const PROP_PHOTOS = {
   '340 MK': 'assets/Property%20Photos/340mk.jpg',
   'Paramus Plaza': 'assets/Property%20Photos/paramusplaza.png',
   '1700 East Putnam': 'assets/Property%20Photos/1700eastputnam.png',
-  '575 Broadway': 'assets/Property%20Photos/575broadway.jpg'
+  '575 Broadway': 'assets/Property%20Photos/575broadway.jpg',
+  'Deforest': 'assets/Property%20Photos/deforest.jpg'
 };
 
 // State
