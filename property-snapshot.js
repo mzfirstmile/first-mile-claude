@@ -1,0 +1,397 @@
+/* property-snapshot.js — shared renderer for the monthly property snapshot.
+ *
+ * Used by index.html (Property Financials → Stacking Plan / Forecast & Cash tabs)
+ * and by partner-report.html (11×17 landscape partner PDF).
+ * Data: table property_snapshots (kind stacking | forecast | cash), written monthly
+ * by scripts/property_sync (see the README there). Needs window.supaFetch(table, query).
+ *
+ *   await PropSnap.load(propertyId)        → {stacking, forecast, cash} (latest of each)
+ *   PropSnap.stackingHTML(snap.stacking, {compact})
+ *   PropSnap.forecastHTML(snap.forecast, {compact})
+ *   PropSnap.occupancyChart(snap.forecast, snap.stacking)
+ *   PropSnap.cashHTML(snap.cash)
+ *   PropSnap.capexHTML(snap.forecast)
+ */
+(function () {
+  'use strict';
+
+  const CSS = `
+  .ps-wrap{--ps-text:var(--text,#1d2433);--ps-dim:var(--text-dim,#6b7280);--ps-border:var(--border,#e3e6ea);--ps-surface:var(--surface2,#f6f7f9);color:var(--ps-text);font-size:12px}
+  .ps-h{font-size:15px;font-weight:700;margin:0 0 2px}
+  .ps-sub{font-size:11px;color:var(--ps-dim)}
+  .ps-kpis{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end}
+  .ps-kpi b{display:block;font-size:16px;color:var(--ps-text)}
+  .ps-kpi span{font-size:10.5px;color:var(--ps-dim);text-transform:uppercase;letter-spacing:.03em}
+  .ps-legend{display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--ps-dim);margin:10px 0}
+  .ps-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px;border:1px solid rgba(0,0,0,.25)}
+  .ps-bldg{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 6px;padding-bottom:4px;border-bottom:2px solid var(--ps-border);font-weight:700;font-size:13px}
+  .ps-floors{display:flex;flex-direction:column;gap:3px}
+  .ps-floor{display:flex;gap:4px;align-items:stretch;min-height:64px}
+  .ps-flabel{width:46px;flex-shrink:0;overflow:hidden;text-align:center;word-break:break-word;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;font-size:12px;color:var(--ps-dim);background:var(--ps-surface);border:1px solid var(--ps-border);border-radius:6px;line-height:1.1}
+  .ps-flabel small{font-weight:500;font-size:9px}
+  .ps-suites{flex:1;display:flex;gap:3px;min-width:0}
+  .ps-s{min-width:0;padding:5px 6px;border-radius:5px;overflow:hidden;display:flex;flex-direction:column;gap:1px;line-height:1.2;position:relative}
+  .ps-s .t{font-weight:700;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ps-s .m{font-size:10px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ps-s .r{font-size:11px;font-weight:700;white-space:nowrap}
+  .ps-s .tag{position:absolute;bottom:3px;right:4px;font-size:8.5px;font-weight:700;text-transform:uppercase;background:rgba(255,255,255,.8);color:#0e5a4c;border-radius:3px;padding:0 3px}
+  .ps-pipe{margin-top:10px;font-size:11px;color:var(--ps-dim)}
+  .ps-pipe b{color:var(--ps-text)}
+  table.ps-t{border-collapse:collapse;width:100%;font-size:11.5px;font-variant-numeric:tabular-nums}
+  table.ps-t th,table.ps-t td{padding:4px 7px;border-bottom:1px solid var(--ps-border);text-align:right;white-space:nowrap}
+  table.ps-t th:first-child,table.ps-t td:first-child{text-align:left}
+  table.ps-t thead th{font-size:10.5px;color:var(--ps-dim);font-weight:600;border-bottom:2px solid var(--ps-border)}
+  table.ps-t thead th .b{display:block;font-weight:500;font-size:9px;text-transform:uppercase;letter-spacing:.03em}
+  table.ps-t tr.k td{font-weight:700;background:var(--ps-surface)}
+  table.ps-t tr.d td{font-weight:700;color:#0e7c6b}
+  table.ps-t td.hist,table.ps-t th.hist{background:rgba(120,120,120,.06)}
+  table.ps-t td.neg{color:#b42318}
+  .ps-narr{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:5px}
+  .ps-narr li{font-size:11.5px;line-height:1.35}
+  .ps-narr li b{display:inline-block;min-width:42px}
+  .ps-grid{display:grid;gap:14px;min-width:0}
+  .ps-grid>*{min-width:0}
+  .ps-wrap{max-width:100%}
+  .ps-card{border:1px solid var(--ps-border);border-radius:8px;padding:10px 12px;background:var(--surface,#fff)}
+  .ps-card h4{margin:0 0 6px;font-size:12.5px}
+  .ps-note{font-size:10.5px;color:var(--ps-dim);margin-top:6px;line-height:1.35}
+  .ps-pill{display:inline-block;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:10px;background:var(--ps-surface);border:1px solid var(--ps-border);color:var(--ps-dim);text-transform:uppercase}
+  `;
+  function injectCss() {
+    if (document.getElementById('ps-css')) return;
+    const s = document.createElement('style'); s.id = 'ps-css'; s.textContent = CSS; document.head.appendChild(s);
+  }
+
+  // ── formatting ──
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const num = (v) => (v == null || v === '' || isNaN(+v)) ? null : +v;
+  const fmtK = (v) => { v = num(v); if (v == null) return '—'; const k = Math.round(v / 1000); return (k < 0 ? '(' : '') + '$' + Math.abs(k).toLocaleString() + 'K' + (k < 0 ? ')' : ''); };
+  const fmtM = (v) => { v = num(v); if (v == null) return '—'; return (v < 0 ? '−' : '') + '$' + (Math.abs(v) / 1e6).toFixed(2) + 'M'; };
+  const fmtD = (v) => { v = num(v); if (v == null) return '—'; return (v < 0 ? '(' : '') + '$' + Math.round(Math.abs(v)).toLocaleString() + (v < 0 ? ')' : ''); };
+  const pct = (v, d = 1) => { v = num(v); return v == null ? '—' : (v * 100).toFixed(d) + '%'; };
+  const sf = (v) => { v = num(v); return v == null ? '—' : Math.round(v).toLocaleString(); };
+  const mmyy = (d) => { if (!d) return ''; const m = /^(\d{4})-(\d{2})/.exec(d); return m ? `${m[2]}/${m[1].slice(2)}` : esc(d); };
+
+  // ── data ──
+  async function load(propertyId) {
+    const rows = await window.supaFetch('property_snapshots',
+      `?property_id=eq.${encodeURIComponent(propertyId)}&order=as_of.desc,synced_at.desc&limit=40`);
+    const out = { stacking: null, forecast: null, cash: null };
+    (rows || []).forEach(r => { if (!out[r.kind]) out[r.kind] = r; });
+    return out;
+  }
+
+  // ── stacking plan ──
+  function bucket(s, cur) {
+    if (s.status === 'vacant') return { bg: '#3a3a3a', bd: '#1a1a1a', fg: '#f5f5f5', dash: true };
+    if (!s.lease_exp || s.rent_psf == null && /amenit|caf|conference|mgmt|management|fitness|storage|lobby/i.test(s.tenant || ''))
+      return { bg: '#ECE6D8', bd: '#cabea5', fg: '#5e5343' };
+    const y = +String(s.lease_exp).slice(0, 4);
+    const B = [
+      { bg: '#F7C1C1', bd: '#A32D2D', fg: '#501313' }, { bg: '#FAC775', bd: '#854F0B', fg: '#412402' },
+      { bg: '#C0DD97', bd: '#3B6D11', fg: '#173404' }, { bg: '#B5D4F4', bd: '#185FA5', fg: '#042C53' },
+      { bg: '#CECBF6', bd: '#534AB7', fg: '#26215C' }, { bg: '#FFFFFF', bd: '#9aa1ab', fg: '#1d2433' }];
+    if (!y || y <= cur) return B[0];
+    return B[y - cur] || { bg: '#D3D1C7', bd: '#5F5E5A', fg: '#2C2C2A' };
+  }
+  function legend(cur) {
+    const items = [['Vacant', '#3a3a3a'], [cur, '#F7C1C1'], [cur + 1, '#FAC775'], [cur + 2, '#C0DD97'],
+      [cur + 3, '#B5D4F4'], [cur + 4, '#CECBF6'], [cur + 5, '#FFFFFF'], [(cur + 6) + '+', '#D3D1C7'], ['Amenity / other', '#ECE6D8']];
+    return `<div class="ps-legend"><span>Lease expiration:</span>${items.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}
+      <span><i style="background:#fff;border:2px solid #0e7c6b"></i>Signed, not yet occupying</span></div>`;
+  }
+  function stackingHTML(row, opts = {}) {
+    injectCss();
+    if (!row) return `<div class="ps-wrap ps-sub" style="padding:20px">No stacking plan on file yet — the monthly sync fills this in from the latest investor-report stack.</div>`;
+    const d = row.data || {}, cur = new Date(row.as_of || Date.now()).getFullYear();
+    const multi = (d.buildings || []).length > 1;
+    let h = `<div class="ps-wrap">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">
+        <div><div class="ps-h">${esc(d.title || 'Stacking Plan')}</div>
+          <div class="ps-sub">${esc(row.period_label || '')} · as of ${esc(row.as_of)} · rent shown = current base rent $/SF/yr</div></div>
+        <div class="ps-kpis">
+          <div class="ps-kpi"><b>${pct(d.occupancy_pct)}</b><span>Occupied</span></div>
+          <div class="ps-kpi"><b>${sf(d.leased_rsf)}</b><span>of ${sf(d.total_rsf)} RSF leased</span></div>
+          <div class="ps-kpi"><b>${sf(d.vacant_rsf)}</b><span>RSF vacant</span></div>
+          ${d.prior ? `<div class="ps-kpi"><b>${pct(d.prior.occupancy_pct)}</b><span>${esc(d.prior.label)}</span></div>` : ''}
+          ${d.next ? `<div class="ps-kpi"><b>${pct(d.next.occupancy_pct)}</b><span>${esc(d.next.label)}</span></div>` : ''}
+        </div></div>${legend(cur)}`;
+    const twoCol = opts.compact && (d.buildings || []).length > 2;
+    h += `<div class="ps-blds" style="${twoCol ? 'display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;align-content:start' : 'display:flex;flex-direction:column;flex:1;min-height:0'}">`;
+    (d.buildings || []).forEach(b => {
+      h += `<div class="ps-b" style="display:flex;flex-direction:column;min-height:0${twoCol ? '' : ';flex:1'}">`;
+      if (multi || opts.showBuilding) {
+        const bs = (b.floors || []).reduce((a, f) => a + (f.suites || []).reduce((x, s) => x + (+s.sf || 0), 0), 0);
+        const bl = (b.floors || []).reduce((a, f) => a + (f.suites || []).filter(s => s.status !== 'vacant').reduce((x, s) => x + (+s.sf || 0), 0), 0);
+        h += `<div class="ps-bldg"><span>${esc(b.name)}</span><span class="ps-sub">${bs ? pct(bl / bs, 0) : '—'} occupied · ${sf(bl)} / ${sf(bs)} SF</span></div>`;
+      }
+      h += `<div class="ps-floors">`;
+      (b.floors || []).forEach(f => {
+        h += `<div class="ps-floor" style="min-height:${opts.compact ? 54 : 64}px"><div class="ps-flabel">${esc(f.floor)}${f.rsf ? `<small>${sf(f.rsf)}</small>` : ''}</div><div class="ps-suites">`;
+        (f.suites || []).forEach(s => {
+          const c = bucket(s, cur), signed = s.status === 'signed';
+          const border = signed ? '2px solid #0e7c6b' : c.dash ? `2px dashed ${c.bd}` : `1px solid ${c.bd}`;
+          const rent = s.status === 'vacant' ? (s.rent_psf ? `ask $${(+s.rent_psf).toFixed(2)}` : '') : (s.rent_psf != null ? `$${(+s.rent_psf).toFixed(2)}` : '');
+          const title = [s.tenant, s.suite && 'Suite ' + s.suite, s.sf && sf(s.sf) + ' SF', s.rent_psf != null && '$' + (+s.rent_psf).toFixed(2) + '/SF', s.lease_exp && 'exp ' + s.lease_exp, s.rent_note, s.exp_note, s.note].filter(Boolean).join(' · ');
+          h += `<div class="ps-s" title="${esc(title)}" style="flex:${Math.max(+s.sf || 1, 1)} 1 0;background:${c.bg};border:${border};color:${c.fg}">
+            ${signed ? '<span class="tag">Signed</span>' : ''}
+            <div class="t">${esc(s.status === 'vacant' ? 'Vacant' : s.tenant)}</div>
+            <div class="m">#${esc(s.suite || '—')} · ${sf(s.sf)} SF${s.lease_exp ? ' · ' + mmyy(s.lease_exp) : ''}</div>
+            ${rent ? `<div class="r">${rent}${s.rent_note ? '*' : ''}</div>` : ''}
+          </div>`;
+        });
+        h += `</div></div>`;
+      });
+      h += `</div></div>`;
+    });
+    h += `</div>`;
+    const notes = [];
+    (d.buildings || []).forEach(b => (b.floors || []).forEach(f => (f.suites || []).forEach(s => { const n = s.rent_note && `<b>${esc(s.tenant)}</b>: ${esc(s.rent_note)}`; if (n && !notes.includes(n)) notes.push(n); })));
+    if (d.pipeline && d.pipeline.length)
+      h += `<div class="ps-pipe"><b>Pipeline:</b> ${d.pipeline.map(p => `${esc(p.tenant)} — ${sf(p.sf)} SF${p.suite ? ' (#' + esc(p.suite) + ')' : ''}${p.note ? ', ' + esc(p.note) : ''}`).join(' · ')}</div>`;
+    if (notes.length) {
+      const cap = opts.compact ? 8 : 999;
+      h += `<div class="ps-note">* ${notes.slice(0, cap).join(' · ')}${notes.length > cap ? ` · +${notes.length - cap} more rent notes on the site` : ''}</div>`;
+    }
+    if (!opts.compact) h += `<div class="ps-note">Source: ${esc(row.source_file || '')}</div>`;
+    return h + `</div>`;
+  }
+
+  // ── forecast / annual cash flow ──
+  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', uw: 'UW' };
+  function forecastColumns(fc) {
+    const d = (fc && fc.data) || {};
+    const hist = (d.history || []).map(h => ({ ...h, _hist: true, basis: 'actual' }));
+    const ys = (d.years || []).slice().sort((a, b) => a.year - b.year);
+    return { d, cols: hist.concat(ys) };
+  }
+  function forecastHTML(fc, opts = {}) {
+    injectCss();
+    if (!fc) return `<div class="ps-wrap ps-sub" style="padding:20px">No forecast on file yet — the monthly sync builds it from the closed books, the approved budget and the ongoing underwriting file.</div>`;
+    const { d, cols } = forecastColumns(fc);
+    const noDist = !!d.no_distributions;
+    const cur = new Date(fc.as_of || Date.now()).getFullYear();
+    const cell = (c, v, fmt = fmtK) => `<td class="${c._hist ? 'hist' : ''}${num(v) < 0 ? ' neg' : ''}">${fmt(v)}</td>`;
+    const row = (label, key, cls = '', fmt = fmtK, sign = 1) =>
+      `<tr class="${cls}"><td>${label}</td>${cols.map(c => cell(c, c[key] == null ? null : sign * c[key], fmt)).join('')}</tr>`;
+    const head = `<thead><tr><th>$ thousands</th>${cols.map(c => `<th class="${c._hist ? 'hist' : ''}">${c.year}${c.year === cur ? '' : ''}<span class="b">${BASIS[c.basis] || esc(c.basis || '')}${c.year === cur && c.actual_months && c.actual_months.length ? ' (' + c.actual_months.length + ' mo)' : ''}</span></th>`).join('')}</tr></thead>`;
+    const distRow = noDist ? '' :
+      `<tr class="d"><td>${'Distributed to investors'}</td>${cols.map(c => {
+        const v = c._hist ? c.distributed : (c.year === cur && d.distributed_ytd && d.distributed_ytd.amount != null ? d.distributed_ytd.amount : c.distribution);
+        const lab = !c._hist && c.year === cur && d.distributed_ytd ? ' <span class="ps-pill">YTD</span>' : (!c._hist && v != null ? ' <span class="ps-pill">plan</span>' : '');
+        return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + lab}</td>`;
+      }).join('')}</tr>
+      <tr><td>Asset mgmt fee paid</td>${cols.map(c => cell(c, c._hist ? c.amf : null)).join('')}</tr>`;
+    let h = `<div class="ps-wrap"><table class="ps-t">${head}<tbody>
+      ${row('Revenue', 'revenue')}
+      ${row('Operating expenses', 'opex', '', fmtK, -1)}
+      ${row('Net operating income', 'noi', 'k')}
+      ${row('Capital projects', 'capex', '', fmtK, -1)}
+      ${row('TI &amp; leasing commissions', 'tilc', '', fmtK, -1)}
+      ${row('Debt service', 'debt_service', '', fmtK, -1)}
+      ${row('Reserve draw / (deposit)', 'reserve_draw')}
+      ${row('Cash flow after debt', 'cash_flow_after_debt', 'k')}
+      ${distRow}
+      <tr><td>Year-end occupancy</td>${cols.map(c => {
+        let v = c.occupancy_pct; if (c._hist && v == null) { const o = (d.occupancy_history || []).find(x => x.year === c.year); v = o && o.occupancy_pct; }
+        return `<td class="${c._hist ? 'hist' : ''}">${pct(v)}</td>`; }).join('')}</tr>
+    </tbody></table>`;
+    const narr = (d.years || []).filter(y => y.narrative);
+    if (narr.length && !opts.noNarrative)
+      h += `<ul class="ps-narr">${narr.map(y => `<li><b>${y.year}</b> ${esc(y.narrative)}</li>`).join('')}</ul>`;
+    const foot = [];
+    if (cols.some(c => c._hist)) foot.push('Shaded columns are closed years: NOI from the books, distributions from the JV tax returns (Form 1065 Sch. M-2) cross-checked with the investor ledger.');
+    if (noDist) foot.push('First Mile has no ownership interest here, so distributions are not shown.');
+    if (d.uw_label) foot.push(`Out-years: ${esc(d.uw_label)}${d.adjustments && d.adjustments.length ? `, adjusted for ${d.adjustments.length} lease change${d.adjustments.length > 1 ? 's' : ''} since it was saved` : ''}.`);
+    if (d.returns && d.returns.irr != null) foot.push(`${esc(d.returns.label || 'Projected')} returns: ${pct(d.returns.irr)} IRR, ${(+d.returns.emx || 0).toFixed(2)}x${d.returns.equity ? ' on ' + fmtM(d.returns.equity) + ' equity' : ''}.`);
+    if (foot.length) h += `<div class="ps-note">${foot.join(' ')}</div>`;
+    if (!opts.compact && d.adjustments && d.adjustments.length)
+      h += `<div class="ps-note"><b>Changes vs. the underwriting file:</b> ${d.adjustments.map(a => `${a.year}: ${fmtK(a.noi_delta)} NOI — ${esc(a.reason)}`).join(' · ')}</div>`;
+    return h + `</div>`;
+  }
+
+  // ── occupancy by year-end (small bar chart) ──
+  function occupancyChart(fc, st, opts = {}) {
+    injectCss();
+    const d = (fc && fc.data) || {};
+    const pts = new Map();
+    (d.occupancy_history || []).forEach(o => { if (num(o.occupancy_pct) != null) pts.set(o.year, { v: +o.occupancy_pct, f: false }); });
+    (d.years || []).forEach(y => { if (num(y.occupancy_pct) != null && !pts.has(y.year)) pts.set(y.year, { v: +y.occupancy_pct, f: y.basis !== 'actual' }); });
+    const cur = new Date((fc && fc.as_of) || Date.now()).getFullYear();
+    const list = [...pts.entries()].sort((a, b) => a[0] - b[0]);
+    if (!list.length) return `<div class="ps-sub">No occupancy history yet.</div>`;
+    const W = opts.width || 420, H = opts.height || 150, pad = 22, bw = Math.min(46, (W - pad * 2) / list.length - 8);
+    const min = Math.max(0, Math.floor(Math.min(...list.map(([, p]) => p.v)) * 10 - 1) / 10);
+    const y = v => H - 20 - (v - min) / (1 - min) * (H - 44);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block" font-family="inherit">`;
+    [min, (1 + min) / 2, 1].forEach(t => { svg += `<line x1="${pad}" x2="${W - 4}" y1="${y(t)}" y2="${y(t)}" stroke="#e3e6ea"/><text x="${pad - 3}" y="${y(t) + 3}" font-size="8.5" text-anchor="end" fill="#8a919c">${Math.round(t * 100)}%</text>`; });
+    list.forEach(([yr, p], i) => {
+      const x = pad + 6 + i * ((W - pad - 10) / list.length), fut = yr > cur || (yr === cur && p.f);
+      svg += `<rect x="${x}" y="${y(p.v)}" width="${bw}" height="${H - 20 - y(p.v)}" rx="3" fill="${fut ? '#9cc7e6' : '#2f6f9f'}"${fut ? ' fill-opacity=".75" stroke="#2f6f9f" stroke-dasharray="3 2"' : ''}/>
+        <text x="${x + bw / 2}" y="${y(p.v) - 4}" font-size="9.5" font-weight="700" text-anchor="middle" fill="#1d2433">${(p.v * 100).toFixed(1)}%</text>
+        <text x="${x + bw / 2}" y="${H - 6}" font-size="9.5" text-anchor="middle" fill="#6b7280">${yr}</text>`;
+    });
+    return svg + `</svg><div class="ps-note">Solid = actual year-end · light = projected</div>`;
+  }
+
+  // ── capex plan ──
+  function capexHTML(fc) {
+    injectCss();
+    const cp = fc && fc.data && fc.data.capex_plan;
+    if (!cp || !(cp.projects || []).length) return `<div class="ps-sub">No capital plan in the budget.</div>`;
+    return `<div class="ps-wrap"><table class="ps-t"><thead><tr><th>${esc(cp.year)} project</th><th style="text-align:left">Type</th><th style="text-align:left">Timing</th><th>Amount</th></tr></thead><tbody>
+      ${cp.projects.map(p => `<tr><td style="white-space:normal">${esc(p.project)}${p.note ? `<div class="ps-note" style="margin:0">${esc(p.note)}</div>` : ''}</td><td style="text-align:left">${esc(p.category || '')}</td><td style="text-align:left">${esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`).join('')}
+      <tr class="k"><td>Total</td><td></td><td></td><td>${fmtD(cp.total != null ? cp.total : cp.projects.reduce((a, p) => a + (+p.amount || 0), 0))}</td></tr>
+    </tbody></table></div>`;
+  }
+
+  // ── cash position + reserves ──
+  function cashHTML(row, opts = {}) {
+    injectCss();
+    if (!row) return `<div class="ps-sub">No cash flow workbook on file yet.</div>`;
+    const d = row.data || {};
+    let h = `<div class="ps-wrap"><div class="ps-kpis" style="margin-bottom:8px">
+      <div class="ps-kpi"><b>${fmtD(d.bank_balance)}</b><span>Operating cash</span></div>
+      <div class="ps-kpi"><b>${fmtD(d.ar_outstanding)}</b><span>AR to collect</span></div>
+      <div class="ps-kpi"><b>${fmtD(d.ap_outstanding)}</b><span>AP outstanding</span></div>
+      <div class="ps-kpi"><b>${fmtD(d.reserves_total)}</b><span>Reserves</span></div>
+      ${d.surplus_shortage != null ? `<div class="ps-kpi"><b style="color:${d.surplus_shortage < 0 ? '#b42318' : '#0e7c6b'}">${fmtD(d.surplus_shortage)}</b><span>${d.surplus_shortage < 0 ? 'Shortage' : 'Surplus'} · ${esc(d.label || '')}</span></div>` : ''}
+    </div>`;
+    if ((d.reserves || []).length)
+      h += `<table class="ps-t"><thead><tr><th>Reserve account</th><th>Balance</th></tr></thead><tbody>
+        ${d.reserves.map(r => `<tr><td style="white-space:normal">${esc(r.name)}${r.note && !opts.compact ? `<div class="ps-note" style="margin:0">${esc(r.note)}</div>` : ''}</td><td>${fmtD(r.balance)}</td></tr>`).join('')}
+        <tr class="k"><td>Total reserves</td><td>${fmtD(d.reserves_total)}</td></tr></tbody></table>`;
+    if (!opts.compact && (d.lines || []).length)
+      h += `<table class="ps-t" style="margin-top:10px"><thead><tr><th>${esc(d.label || 'Cash flow')}</th><th>Amount</th></tr></thead><tbody>
+        ${d.lines.map(l => `<tr><td style="white-space:normal">${esc(l.label)}</td><td class="${l.amount < 0 ? 'neg' : ''}">${fmtD(l.amount)}</td></tr>`).join('')}
+        ${d.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${d.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(d.surplus_shortage)}</td></tr>` : ''}</tbody></table>`;
+    if (!opts.compact && d.next_year && (d.next_year.lines || []).length)
+      h += `<table class="ps-t" style="margin-top:10px"><thead><tr><th>${esc(d.next_year.label)}</th><th>Amount</th></tr></thead><tbody>
+        ${d.next_year.lines.map(l => `<tr><td style="white-space:normal">${esc(l.label)}</td><td class="${l.amount < 0 ? 'neg' : ''}">${fmtD(l.amount)}</td></tr>`).join('')}
+        ${d.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${d.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(d.next_year.surplus_shortage)}</td></tr>` : ''}</tbody></table>`;
+    h += `<div class="ps-note">As of ${esc(d.as_of || row.as_of)} · ${esc(row.source_file || '')}</div>`;
+    return h + `</div>`;
+  }
+
+  // ── site tab: Forecast & Cash ──
+  function forecastTabHTML(snap) {
+    injectCss();
+    const fc = snap.forecast, cash = snap.cash;
+    return `<div class="ps-wrap ps-grid">
+      <div class="ps-card"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0">Annual cash flow &amp; 5-year forecast</h4>
+        <span class="ps-sub">${fc ? 'Updated ' + esc(fc.as_of) + (fc.data && fc.data.uw_source ? ' · ' + esc(fc.data.uw_source) : '') : ''}</span></div>
+        <div style="overflow-x:auto;margin-top:6px">${forecastHTML(fc)}</div></div>
+      <div class="ps-grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
+        <div class="ps-card"><h4>Occupancy at year end</h4>${occupancyChart(fc, snap.stacking)}</div>
+        <div class="ps-card"><h4>Capital plan</h4>${capexHTML(fc)}</div>
+      </div>
+      <div class="ps-card"><h4>Cash, receivables, payables &amp; reserves</h4>${cashHTML(cash)}</div>
+    </div>`;
+  }
+
+
+  // ── partner report (11×17 tabloid, landscape, 2 pages) ──
+  const REPORT_CSS = `
+  @page{size:17in 11in;margin:0.35in}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1d2433;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  :root{--text:#1d2433;--text-dim:#5b6472;--border:#dde1e6;--surface:#fff;--surface2:#f4f6f8}
+  .rp-page{width:16.3in;height:10.3in;overflow:hidden;page-break-after:always;break-after:page;display:flex;flex-direction:column;gap:.12in}
+  .rp-page:last-child{page-break-after:auto;break-after:auto}
+  .rp-head{display:flex;align-items:center;gap:.2in;border-bottom:3px solid #12355b;padding-bottom:.08in}
+  .rp-head img.logo{height:.42in}
+  .rp-head img.photo{height:.62in;width:1.1in;object-fit:cover;border-radius:6px}
+  .rp-head h1{margin:0;font-size:24px;line-height:1.1}
+  .rp-head .s{font-size:12px;color:#5b6472}
+  .rp-head .r{margin-left:auto;text-align:right;font-size:11px;color:#5b6472}
+  .rp-body{flex:1;display:grid;gap:.18in;min-height:0}
+  .rp-col{display:flex;flex-direction:column;gap:.14in;min-height:0;min-width:0}
+  .rp-box{border:1px solid #dde1e6;border-radius:8px;padding:.1in .14in;min-width:0}
+  .rp-box h3{margin:0 0 .06in;font-size:13px;color:#12355b;text-transform:uppercase;letter-spacing:.04em}
+  .rp-foot{font-size:9.5px;color:#8a919c;display:flex;justify-content:space-between}
+  .rp-page .ps-wrap{font-size:12px}
+  .rp-page .ps-floor{min-height:70px}
+  .rp-page .ps-s .t{font-size:11.5px}.rp-page .ps-s .r{font-size:12px}
+  .rp-page table.ps-t{font-size:12.5px}
+  .rp-page table.ps-t th,.rp-page table.ps-t td{padding:5px 8px}
+  .rp-page .ps-narr li{font-size:12.5px}
+  .rp-stack .ps-wrap{height:100%;display:flex;flex-direction:column}
+  .rp-stack .ps-floors{flex:1;min-height:0}
+  .rp-stack .ps-floor{flex:1 1 0;max-height:1.5in;min-height:.5in}
+  .rp-stack .ps-blds[style*=grid] .ps-floor{flex:none;min-height:.62in}
+  .rp-stack .ps-bldg{margin:6px 0 4px;font-size:12px}
+  .rp-stack .ps-s .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+  .rp-stack .ps-s .m{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .rp-small table.ps-t{font-size:11px}
+  .rp-small table.ps-t th,.rp-small table.ps-t td{padding:2.5px 6px}
+  .rp-small .ps-narr li{font-size:11px}
+  .noprint{position:fixed;top:10px;right:10px}
+  @media print{.noprint{display:none}}
+  @media screen{body{background:#e9ecef}.rp-page{background:#fff;margin:.3in auto;padding:.35in;width:17in;height:11in;box-shadow:0 2px 12px rgba(0,0,0,.15)}}
+  `;
+  function reportHTML(snap, meta = {}) {
+    const st = snap.stacking, fc = snap.forecast, cash = snap.cash;
+    const asOf = (fc && fc.as_of) || (st && st.as_of) || new Date().toISOString().slice(0, 10);
+    const month = new Date(asOf + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const head = (sub) => `<div class="rp-head">
+      ${meta.logo ? `<img class="logo" src="${esc(meta.logo)}" alt="">` : ''}
+      ${meta.photo ? `<img class="photo" src="${esc(meta.photo)}" alt="">` : ''}
+      <div><h1>${esc(meta.name || '')}</h1><div class="s">${esc(sub)}${meta.sqft ? ' · ' + sf(meta.sqft) + ' SF' : ''}</div></div>
+      <div class="r"><b>Monthly property snapshot — ${esc(month)}</b><br>Prepared ${esc(asOf)} · First Mile Capital · Confidential</div></div>`;
+    const foot = (n) => `<div class="rp-foot"><span>Sources: ${esc([st && st.source_file, fc && fc.data && fc.data.uw_source, cash && cash.source_file].filter(Boolean).join(' · '))}</span><span>Page ${n} of 2</span></div>`;
+    const curY = new Date(asOf).getFullYear();
+    const fy = fc && fc.data && (fc.data.years || []).find(y => y.year === curY);
+    const ny = fc && fc.data && (fc.data.years || []).find(y => y.year === curY + 1);
+    const kpis = `<div class="ps-wrap ps-kpis" style="gap:22px">
+      <div class="ps-kpi"><b>${st ? pct(st.data.occupancy_pct) : '—'}</b><span>Occupied today</span></div>
+      <div class="ps-kpi"><b>${fy ? fmtM(fy.noi) : '—'}</b><span>${curY} NOI (act + bgt)</span></div>
+      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (budget)</span></div>
+      <div class="ps-kpi"><b>${cash ? fmtM(cash.data.reserves_total) : '—'}</b><span>Reserves</span></div></div>`;
+    const p1 = `<div class="rp-page">${head('Stacking plan, occupancy, cash & reserves')}
+      <div class="rp-body" style="grid-template-columns:11.2in 1fr">
+        <div class="rp-col"><div class="rp-box rp-stack" style="flex:1;overflow:hidden">${stackingHTML(st, { compact: true })}</div></div>
+        <div class="rp-col">
+          <div class="rp-box">${kpis}</div>
+          <div class="rp-box"><h3>Occupancy at year end</h3>${occupancyChart(fc, st, { width: 440, height: 170 })}</div>
+          <div class="rp-box" style="flex:1;overflow:hidden"><h3>Cash &amp; reserves</h3>${cashHTML(cash, { compact: true })}</div>
+        </div></div>${foot(1)}</div>`;
+    const p2 = `<div class="rp-page">${head('Annual cash flow, 5-year NOI forecast & capital plan')}
+      <div class="rp-body" style="grid-template-rows:auto 1fr">
+        <div class="rp-box"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
+        <div class="rp-small" style="display:grid;grid-template-columns:1fr 1fr;gap:.18in;min-height:0">
+          <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc)}</div>
+          <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? `<table class="ps-t">${(cash.data.next_year.lines || []).map(l => `<tr><td style="white-space:normal">${esc(l.label)}</td><td class="${l.amount < 0 ? 'neg' : ''}">${fmtD(l.amount)}</td></tr>`).join('')}${cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : ''}</table>` : '<div class="ps-sub">No next-year cash plan on file.</div>'}
+            ${fc && fc.data && (fc.data.adjustments || []).length ? `<h3 style="margin-top:.12in">Changes vs. the underwriting file</h3><ul class="ps-narr">${fc.data.adjustments.map(a => `<li><b>${a.year}</b> ${fmtK(a.noi_delta)} NOI — ${esc(a.reason)}</li>`).join('')}</ul>` : ''}
+          </div></div>
+      </div>${foot(2)}</div>`;
+    return p1 + p2;
+  }
+  function reportDocument(snap, meta = {}) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(meta.name || 'Property')} — snapshot</title>
+      <style>${CSS}${REPORT_CSS}</style></head><body>
+      <button class="noprint" onclick="window.print()" style="padding:8px 14px;font-weight:600">Print / Save as PDF</button>
+      ${reportHTML(snap, meta)}</body></html>`;
+  }
+
+  // Downscale a photo to a small JPEG data URL so PDFs stay small enough to email.
+  async function thumb(url, w = 360) {
+    if (!url) return '';
+    try {
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+      const c = document.createElement('canvas'); c.width = w; c.height = Math.round(img.naturalHeight * w / img.naturalWidth);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.8);
+    } catch (e) { return url; }
+  }
+  // Several properties in one document (one PDF for the monthly partner email).
+  function reportDocumentMulti(items) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Monthly property snapshots</title>
+      <style>${CSS}${REPORT_CSS}</style></head><body>
+      ${items.map(it => reportHTML(it.snap, it.meta)).join('')}</body></html>`;
+  }
+
+  window.PropSnap = { load, stackingHTML, forecastHTML, occupancyChart, capexHTML, cashHTML, forecastTabHTML, reportHTML, reportDocument, reportDocumentMulti, thumb, REPORT_CSS, fmt: { fmtK, fmtM, fmtD, pct, sf, esc } };
+})();

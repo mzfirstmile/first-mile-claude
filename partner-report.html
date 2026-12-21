@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Property snapshot</title>
+<!-- Local-only page used by scripts/property_sync/make_pdfs.py to print the
+     11×17 partner PDFs with headless Chrome. NOT deployed (deploy.yml publishes an
+     allowlist): it reads Supabase with the key from the gitignored config.js. On the
+     site, the same report opens from Property Financials → "Partner PDF". -->
+<script src="config.js"></script>
+<script src="property-snapshot.js"></script>
+</head>
+<body>
+<div id="root" style="font-family:sans-serif;padding:20px">Loading…</div>
+<script>
+const PROPS = {
+  recqfxJfdqCXCLOuD: { name: '61 S Paramus', sqft: 281504, photo: 'assets/Property%20Photos/61south.png' },
+  recQX1kpeJKqIzvkU: { name: 'Paramus Plaza', sqft: 153494, photo: 'assets/Property%20Photos/paramusplaza.png' },
+  recUUsUChvL3yQ96g: { name: '340 Mount Kemble', sqft: 423261, photo: 'assets/Property%20Photos/340mk.jpg' },
+  recF3zFKbY4wJ4P40: { name: '1700 East Putnam', sqft: 183190, photo: 'assets/Property%20Photos/1700eastputnam.png' },
+  recxF4R64gbb5Sowj: { name: '575 Broadway', sqft: 178898, photo: 'assets/Property%20Photos/575broadway.jpg' },
+  recRBRiverCentr01: { name: 'Red Bank - River Center', sqft: 687043, photo: 'assets/Property%20Photos/red-bank-river-center.jpg' },
+  prop_deforest: { name: '1 & 25 Deforest Ave', sqft: 287400, photo: '' },
+  prop_132_40_metropolitan: { name: '132-40 Metropolitan Ave', sqft: 36186, photo: 'assets/Property%20Photos/132-40%20Metro%20Ave%20corner%20view.png' },
+  prop_60_18_metropolitan: { name: '60-18 Metropolitan Ave', sqft: 3180, photo: 'assets/Property%20Photos/60-18%20Metro%20chipotle.png' },
+};
+window.supaFetch = async (table, query = '') => {
+  const r = await fetch(`${window.SUPABASE_URL}/rest/v1/${table}${query}`, {
+    headers: { apikey: window.SUPABASE_KEY, Authorization: `Bearer ${window.SUPABASE_KEY}` } });
+  if (!r.ok) throw new Error(`Supabase ${r.status}`);
+  return r.json();
+};
+(async () => {
+  const q = new URLSearchParams(location.search).get('prop') || '';
+  const ids = q === 'all' ? Object.keys(PROPS) : q.split(',').filter(Boolean);
+  const abs = (u) => u ? new URL(u, location.href).href : '';
+  try {
+    const logo = await PropSnap.thumb(abs('assets/First_Mile_Capital_Logo_RGB.png'), 500);
+    const items = [];
+    for (const id of ids) {
+      const snap = await PropSnap.load(id);
+      if (!snap.stacking && !snap.forecast) continue;
+      const meta = PROPS[id] || { name: id };
+      items.push({ snap, meta: { ...meta, photo: await PropSnap.thumb(abs(meta.photo)), logo } });
+    }
+    const doc = items.length === 1 ? PropSnap.reportDocument(items[0].snap, items[0].meta) : PropSnap.reportDocumentMulti(items);
+    document.open(); document.write(doc); document.close();
+    await Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    document.title = 'READY';
+  } catch (e) {
+    document.body.textContent = 'Error: ' + e.message;
+    document.title = 'ERROR';
+  }
+})();
+</script>
+</body>
+</html>

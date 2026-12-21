@@ -4012,6 +4012,7 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
     'recRBRiverCentr01': { name: 'Red Bank - River Center', sqft: 687043 },
     'prop_60_18_metropolitan': { name: '60-18 Metropolitan Ave', sqft: 3180 },
     'prop_132_40_metropolitan': { name: '132-40 Metropolitan Ave', sqft: 36186 },
+    'prop_deforest': { name: '1 & 25 Deforest Ave', sqft: 287400 },
   };
 
   function fbGlSection(glCode) {
@@ -4361,7 +4362,11 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
         console.log('Actuals rows loaded:', actualsRows.length);
 
         // Remap actuals GL codes: old COA → new COA using gl_code_mapping
+        // Only pre-2026 rows use the old COA. 2026+ files are already on the new
+        // COA, and 24 new codes collide with old ones (4114, 4090…), so remapping
+        // them would move lines to the wrong account.
         actualsRows.forEach(row => {
+          if (row.year >= 2026) return;
           const newGl = glOldToNew[row.gl_code];
           if (newGl && newGl !== row.gl_code) {
             // Look up the new GL's account name from the GL accounts list
@@ -4706,34 +4711,20 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
   // The unified `pnl` tab consolidates what used to be three separate tabs
   // (P&L / Monthly Trend / Drilldown) into one statement view with period
   // toggles (Annual / Quarterly / Monthly) and a row-click drilldown drawer.
-  const FB_TABS_BY_STATUS = {
-    active: [
-      { id: 'overview',     label: 'Overview' },
-      { id: 'pnl',          label: 'P&L' },
-      { id: 'rentroll',     label: 'Rent Roll' },
-      { id: 'stacking',     label: 'Stacking Plan' },
-      { id: 'cashforecast', label: 'Cash Forecast' },
-      { id: 'balancesheet', label: 'Balance Sheet' },
-    ],
-    planning: [
-      { id: 'pnl',          label: 'P&L' },
-      { id: 'rentroll',     label: 'Rent Roll' },
-      { id: 'stacking',     label: 'Stacking Plan' },
-      { id: 'cashforecast', label: 'Cash Forecast' },
-      { id: 'balancesheet', label: 'Balance Sheet' },
-    ],
-    historical: [
-      { id: 'pnl',          label: 'P&L' },
-      { id: 'vstory',       label: 'Variance Story' },
-      { id: 'rentroll',     label: 'Rent Roll' },
-      { id: 'stacking',     label: 'Stacking Plan' },
-      { id: 'balancesheet', label: 'Balance Sheet' },
-    ],
-  };
-  const FB_DEFAULT_TAB = { active: 'overview', planning: 'pnl', historical: 'vstory' };
-  // Legacy tab IDs map to the new unified `pnl` tab so old hash deep-links
-  // (e.g. #financials&prop=...&tab=pl) keep working.
+  // Simplified layout (Dec 2026): the same five tabs for every year. Stacking
+  // Plan + Forecast & Cash read the monthly snapshot (property_snapshots,
+  // written by scripts/property_sync); Budget vs Actuals is the unified P&L tab.
+  const _FB_TABS = [
+    { id: 'stacking',     label: 'Stacking Plan' },
+    { id: 'pnl',          label: 'Budget vs Actuals' },
+    { id: 'forecast',     label: 'Forecast & Cash' },
+    { id: 'rentroll',     label: 'Rent Roll' },
+    { id: 'balancesheet', label: 'Balance Sheet' },
+  ];
+  const FB_TABS_BY_STATUS = { active: _FB_TABS, planning: _FB_TABS, historical: _FB_TABS };
+  const FB_DEFAULT_TAB = { active: 'stacking', planning: 'stacking', historical: 'stacking' };
   const FB_LEGACY_TAB_MAP = {
+    overview: 'stacking', cashforecast: 'forecast', vstory: 'pnl',
     pl: 'pnl', summary: 'pnl', budget: 'pnl', actuals: 'pnl',
     trend: 'pnl', monthly: 'pnl',
     drill: 'pnl', revenue: 'pnl', opex: 'pnl', capital: 'pnl',
@@ -5097,11 +5088,51 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
     }
   }
 
+  // Stacking Plan + Forecast & Cash from the monthly snapshot (property-snapshot.js).
+  const fbSnapCache = {};
+  async function fbRenderSnapshotTab(body, base, which, p) {
+    if (!window.PropSnap) { body.innerHTML = '<div style="padding:24px;color:var(--text-dim)">Snapshot module not loaded.</div>'; return; }
+    body.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)">Loading…</div>';
+    let snap = fbSnapCache[base.id];
+    if (!snap) {
+      try { snap = fbSnapCache[base.id] = await PropSnap.load(base.id); }
+      catch (e) { body.innerHTML = `<div style="padding:24px;color:#c94646">Could not load snapshot: ${e.message}</div>`; return; }
+    }
+    if (fbActiveTab !== which && !(which === 'forecast' && fbActiveTab === 'cashforecast')) return; // tab changed meanwhile
+    const pdfBtn = `<button style="cursor:pointer;background:var(--surface);padding:6px 12px;border:1px solid var(--border);border-radius:6px;font-size:12px;font-weight:600;color:var(--text)" onclick="fbOpenPartnerReport(${fbSelectedIdx})">⬇ Partner PDF (11×17)</button>`;
+    const head = `<div style="display:flex;justify-content:flex-end;margin-bottom:10px">${pdfBtn}</div>`;
+    if (which === 'stacking') {
+      if (!snap.stacking) return fbRenderStackingPlan(body, p, base);   // no snapshot yet → rent-roll stack
+      body.innerHTML = head + PropSnap.stackingHTML(snap.stacking);
+    } else {
+      body.innerHTML = head + PropSnap.forecastTabHTML(snap);
+    }
+  }
+
+  // Opens the 11×17 landscape partner snapshot in a print window (stays behind login).
+  window.fbOpenPartnerReport = async function (idx) {
+    const base = bgtData[idx]; if (!base) return;
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups to open the partner PDF.'); return; }
+    w.document.write('<p style="font-family:sans-serif;padding:20px">Building report…</p>');
+    const snap = fbSnapCache[base.id] || (fbSnapCache[base.id] = await PropSnap.load(base.id));
+    const abs = (u) => u ? new URL(u, location.href).href : '';
+    w.document.open();
+    w.document.write(PropSnap.reportDocument(snap, {
+      name: base.name, sqft: base.sqft, photo: await PropSnap.thumb(abs(FB_PHOTOS[base.name])),
+      logo: abs('assets/First_Mile_Capital_Logo_RGB.png'),
+    }));
+    w.document.close();
+  };
+
   function fbRenderDetail() {
     const body = document.getElementById('fbDetailBody');
     const base = bgtData[fbSelectedIdx];
     if (!base) return;
     const p = fbGetPropForYear(base);
+    // The year selector only matters for Budget vs Actuals.
+    const _yb = document.getElementById('fbYearBar');
+    if (_yb) _yb.style.display = (fbActiveTab === 'pnl' || FB_LEGACY_TAB_MAP[fbActiveTab] === 'pnl') ? '' : 'none';
 
     switch (fbActiveTab) {
       case 'overview':
@@ -5122,9 +5153,10 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
       case 'rentroll':
         return fbRenderRentRoll(body, p, base);
       case 'stacking':
-        return fbRenderStackingPlan(body, p, base);
+        return fbRenderSnapshotTab(body, base, 'stacking', p);
+      case 'forecast':
       case 'cashforecast':
-        return fbRenderCashForecast(body, p, base);
+        return fbRenderSnapshotTab(body, base, 'forecast', p);
       case 'balancesheet':
         return fbRenderBalanceSheet(body, base);
       case 'revenue':
@@ -10635,6 +10667,7 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
     toast._timer = setTimeout(() => toast.classList.remove('show'), 1200);
   }
 </script>
+<script src="property-snapshot.js?v=__BUILD__"></script>
 <script src="exec-v2.js?v=__BUILD__"></script>
 <script src="initiatives.js?v=__BUILD__"></script>
 <script src="deal-tracking.js?v=__BUILD__"></script>

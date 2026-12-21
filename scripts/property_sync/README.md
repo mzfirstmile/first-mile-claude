@@ -1,0 +1,147 @@
+# Monthly property sync (Dropbox → Supabase → Property Financials page + partner PDF)
+
+Runs on Morris's Mac (Dropbox is local) as a Claude desktop scheduled task on the
+**15th**; any property whose last month isn't closed yet is checked again on the
+**20th** (`run_monthly.py should-run` decides). Two halves:
+
+1. **Deterministic (Python):** `sync_gl.py` (budgets + monthly actuals from Yardi
+   exports, with a YTD tie-out against the latest Budget Comparison),
+   `../sync_balance_sheets.py` / `../sync_rent_rolls.py` on the newest files found.
+2. **Claude-read (hand-built Excel):** stacking plan, forecast (refreshed "ongoing
+   UW"), cash / reserves. Each is written as JSON and uploaded with
+   `push_snapshot.py FILE.json` → table `property_snapshots` (newest `as_of` per
+   property + kind is what the page and PDF show).
+
+Helpers: `xl_dump.py FILE [SHEET rows cols]` prints a workbook as text;
+`gl_totals.py --property X --years 2026 2027` gives revenue / opex / NOI from the GL
+tables (closed actuals + budget for the open months).
+
+Dropbox root: `~/Library/CloudStorage/Dropbox-FirstMileProp`. Property folders and
+ids: `common.py` `PROPERTIES`.
+
+## Where to look (newest file wins; ignore `OLD`, `Archive`, `~$` lock files)
+
+| What | Where |
+|---|---|
+| Stacking plan | `<prop>/6 - Investors/A. Investor Reports/<latest YYYY Qn>/*Stacking Plan*.xlsx` (Red Bank: `Investor Reports/<latest>/Stacking plan*.xlsx`, one sheet per building). Use the *current* stack sheet, not "Future" (put future/possible deals in `pipeline`). If a quarter folder has no stacking file, use the newest earlier one. No stacking file at all (Deforest, Metropolitans) → build from the newest rent roll (Deforest: `1 - DD…/K. Rent Roll & Stacking Plan/`; Metros: `2.2 Passive Investments/<prop>/`), floors from suite numbers. |
+| Rent per cell | The stack cell's rent if shown; otherwise the tenant's current rent PSF from the rent roll / `rent_roll` table. `rent_psf` is annual $/SF of the rent in effect **today**; a scheduled step goes in `rent_note` ("$41.00 from 5/1/27"). |
+| Forecast, ongoing UW | `<prop>/0 - Executive/H. Underwriting/` → ongoing UW file (61 SP `Ongoing UW Tracking/*Ongoing underwriting analysis*`, Paramus Plaza `ongoing underwriting/`, 340 `340 Ongoing Operational UW/`, 1700 `ReCap Underwriting…/<year>/Greenwhich UW V*`, 575 `10 Year Cash Flow/`, Red Bank `Undewriting - 2026/`, Deforest `4 - Accounting/…/CASH FLOW/*FM UW v*`, Metros `UW/`). |
+| Cash, AR/AP, reserves, next-year cash plan | `<prop>/4 - Accounting/A. Month_Quarter Financials/CASH FLOW/` newest workbook (sheets "Cash Flow 12.31.YYYY", "AP Summary", "AR", "Budget"). Reserves also on the newest Yardi balance sheet (`Balance_Sheet_*.xlsx` — escrow / reserve / TI-LC reserve accounts). 575 Broadway and Paramus Plaza have no CASH FLOW folder → use the balance sheet + Monthly Reports. |
+| Capex plan (next year, by project) | Approved budget file `2.1…/0. Overall Property Management/Budgets/<next year> Budgets/<dir>/` (sheets "Capital", "*Non-Recur Projects", "Leasing & CapEx Assumptions") and the CASH FLOW workbook's "YYYY TI / Bldg / LC" sheets. |
+
+## Snapshot JSON (one file per property + kind)
+
+```json
+{"property_id": "recqfxJfdqCXCLOuD", "kind": "stacking", "as_of": "2026-12-21",
+ "period_label": "Q4 2026", "source_file": "<path relative to Dropbox root>",
+ "notes": "anything odd you noticed", "data": { ... }}
+```
+
+### kind = stacking
+```json
+{"title": "Stacking Plan – Q4 2026", "total_rsf": 279700, "leased_rsf": 272705,
+ "vacant_rsf": 6995, "occupancy_pct": 0.975,
+ "prior":  {"label": "Q3 2026", "occupancy_pct": 0.9547},
+ "next":   {"label": "Q1 2027 (projected)", "occupancy_pct": 0.9947},
+ "buildings": [{"name": "61 S Paramus", "floors": [
+   {"floor": "5", "rsf": 58625, "suites": [
+     {"suite": "575", "tenant": "Mass Mutual Insurance", "sf": 6960, "rent_psf": 38.25,
+      "rent_note": null, "lease_exp": "2028-11-30", "exp_note": null,
+      "status": "leased", "note": null}]}]}],
+ "pipeline": [{"tenant": "Samsung (possible)", "sf": 3612, "suite": "260 & 265", "note": "Q1 2027"}]}
+```
+Floors top → bottom, suites left → right as in the source. `status`: `leased`,
+`vacant`, `signed` (lease signed, not yet occupying). Amenity / café / mgmt office
+suites: `status: "leased"`, `tenant` = the use, `rent_psf: null`.
+Tenant display rule: **Lincoln National Life → "Lincoln National Life (Osaic)"**.
+
+### kind = forecast (the refreshed "ongoing UW")
+Five years: current year → current + 4.
+```json
+{"uw_source": "<file> / <sheet>", "uw_label": "Ongoing UW v4 (Q4 2025 update)",
+ "years": [
+  {"year": 2026, "basis": "actual+budget", "revenue": 0, "opex": 0, "noi": 0,
+   "capex": 0, "tilc": 0, "debt_service": 0, "cash_flow_after_debt": 0,
+   "occupancy_pct": 0.97, "narrative": "Jan–Nov closed + Dec budget. NOI +5% vs 2025: Morgan Stanley free rent burned off in March; Frieslandcampina downsized 11.4K SF."},
+  {"year": 2027, "basis": "budget", ...},
+  {"year": 2028, "basis": "uw", ...}],
+ "occupancy_history": [{"year": 2024, "occupancy_pct": 0.965, "source": "Q4 2024 stacking plan"}],
+ "adjustments": [{"year": 2028, "noi_delta": -250000, "reason": "Lincoln (Osaic) 15,638 SF expires 6/30/27 — UW assumed renewal; no renewal signed as of Dec 2026, 6 mo downtime added"}],
+ "returns": {"irr": 0.14, "emx": 2.57, "equity": 31500000, "label": "Current projection"},
+ "capex_plan": {"year": 2027, "source": "<file>", "total": 2850137,
+   "projects": [{"project": "UBS TI (#460)", "category": "TI", "amount": 1800640, "timing": "Q1 2027", "note": null}]}}
+```
+- `basis`: current year = `actual+budget` and **its numbers come from `gl_totals.py`**
+  (closed actuals + budget for open months); next year = `budget` (approved budget,
+  also `gl_totals.py`); later years = `uw`, from the ongoing UW file's annual CF.
+- Refresh the UW years each month: start from the ongoing UW file, then adjust for
+  leases / amendments / move-outs that happened since that file was saved (compare
+  against the current stacking plan + rent roll + `0. Overall Property Management/Lease Amendment Tracking Sheet.xlsx`).
+  Every change goes in `adjustments` with the reason; `noi` is the adjusted number.
+- `narrative`: 1–2 sentences per year explaining the move vs the prior year in
+  plain words — big free-rent periods, large move-outs / move-ins, rent steps,
+  tax or insurance jumps. Name tenants and SF.
+- `occupancy_history`: actual **year-end** occupancy for each prior year since
+  acquisition; every `years[]` row's `occupancy_pct` is projected year-end
+  occupancy. Together they drive the occupancy-by-year chart.
+- Prior years' NOI and distributions are NOT stored here — the page / PDF read
+  them live from `actuals_line_items` and the Investor Waterfalls ledger
+  (`iw_ledger` distributions + AMF; AppFolio batches feed that ledger).
+- Amounts positive; `noi = revenue − opex`. `capex` / `tilc` / `debt_service` as
+  positive outflows; `reserve_draw` = net draw from reserves that funds capex/TI-LC
+  (positive = draw, negative = deposit into reserves);
+  `cash_flow_after_debt = noi − capex − tilc − debt_service + reserve_draw`
+  → this is what's available to distribute. Optional `distribution` = planned
+  distribution for that year (from the cash plan / UW).
+- `distribution_history`: `[{"year": 2024, "distributed": 2205000, "amf": 630000,
+  "source": "FM Paramus JV LLC 2024 Form 1065 Sch. M-2 / iw_ledger"}]` — what was
+  actually paid out each prior year (tax returns in `FM Accounting - Shared LJ/<property>/<JV entity>/<year>`,
+  cross-checked with the Investor Waterfalls ledger). **575 Broadway: FM has no
+  ownership — omit distributions; show cash flow only.**
+
+### kind = cash
+```json
+{"label": "Cash flow to 12/31/2026", "as_of": "2026-12-21",
+ "bank_balance": 580831, "ap_outstanding": 1206190, "ar_outstanding": 151753,
+ "reserves": [{"name": "Leasing reserve (UBS)", "balance": 2326020, "note": null}],
+ "reserves_total": 2326020,
+ "lines": [{"section": "To year end", "label": "Bank balance 12/21", "amount": 580831},
+           {"section": "To year end", "label": "AP outstanding", "amount": -1206190}],
+ "surplus_shortage": -482236,
+ "next_year": {"label": "2027 cash plan", "lines": [{"label": "Distributions", "amount": -2205000}], "surplus_shortage": -1103291}}
+```
+Signs: cash in positive, cash out negative (as in the workbooks).
+
+## Monthly run (scheduled task, 15th + recheck on the 20th)
+
+1. `python3 run_monthly.py should-run` — stop on `skip`.
+2. `python3 run_monthly.py gl` — loads approved budgets + every closed month it can find
+   (`sync_gl.py --commit`), and records per property whether last month is closed.
+   On the 20th only the properties still open are re-synced.
+3. Refresh the snapshots for every property (Deforest + the Metropolitans have no Yardi
+   books — refresh from their UW / rent roll / cash files only):
+   - Re-read the newest stacking plan, ongoing UW, cash flow workbook, rent roll,
+     `0. Overall Property Management/Lease Amendment Tracking Sheet.xlsx`, and anything new
+     in `FM Accounting - Shared LJ/<property>` (tax returns → distribution history).
+   - Start from last month's JSON (`property_snapshots`, latest `as_of`) and change only what
+     moved; every UW change goes in `adjustments` with the reason. Keep narratives in sync
+     with the numbers.
+   - Write `<property_id>_<kind>.json` + `distribution_history.json` to a work folder, run
+     `python3 finalize.py <dir>` (books numbers, history, Osaic naming) — fix any
+     "CHECK NARRATIVE" lines it prints — then `python3 push_snapshot.py <file>` for each.
+4. `python3 run_monthly.py pdfs` — prints the 11×17 PDFs (combined + per property) to
+   `~/fm-jobs/property-sync/pdfs/<YYYY-MM>/` and copies them to Dropbox
+   `2.1 FMC Property Management/0. Overall Property Management/Monthly Property Snapshots/<YYYY-MM>/`.
+   Look at the combined PDF before sending (page images via `pdftoppm`).
+5. `python3 run_monthly.py email --partners` — goes to Morris, Ricky, Toby and Stanley
+   only once `partners_approved: true` is in `~/fm-jobs/property-sync/state.json`
+   (set it only on Morris's say-so); until then Morris gets a review copy.
+   On the 15th, send only if every property is closed; otherwise wait for the 20th and send
+   then whatever is closed (the email lists each property's closed-through month).
+6. `python3 run_monthly.py done --note "…"`.
+
+Gotchas: 575 Broadway files monthly "Work Papers" (a trial balance), not a P&L — its actuals
+only advance when a Yardi Budget Comparison / 12-month statement is filed. Red Bank uses
+Paramount's COA and is not loaded by `sync_gl.py`; its snapshot uses Paramount's books.
+1700 East Putnam's 2027 budget is the Yardi "Monthly-Cash-Flow-Summary" in the Budgets folder
+(the approved workbook only carries annual totals; both tie to the dollar).
