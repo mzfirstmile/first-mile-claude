@@ -496,7 +496,7 @@
         noi0: cy.noi, noi1: ny.noi, cf1: ny.cash_flow_after_debt,
         dist0: d.no_distributions ? null : d.distributed_ytd && d.distributed_ytd.amount,
         gross1: d.no_distributions || ny.distribution == null ? null : ny.distribution - (ny.distribution_capital || 0),
-        amf1: d.no_distributions ? null : (ny.amf || 0),
+        amf1: d.no_distributions ? null : (ny.amf || 0), cap1: ny.distribution_capital || 0, amfDef: ny.amf_deferred || 0,
         dist1: d.no_distributions ? null : (ny.distribution != null ? ny.distribution - (ny.distribution_capital || 0) - (ny.amf || 0) : null),
         roeEq: d.equity_basis && d.equity_basis.amount, roe1: d.no_distributions ? null : ny.roe, noDist: d.no_distributions };
     });
@@ -509,9 +509,9 @@
       <td>${r.occ != null ? pct(r.occ) : '—'}</td><td>${fmtM(r.noi0)}</td><td>${fmtM(r.noi1)}</td>
       <td class="${r.cf1 < 0 ? 'neg' : ''}">${r.cf1 != null ? fmtM(r.cf1) : '—'}</td>
       <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td>
-      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">no First Mile ownership</td>' : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
+      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">no First Mile ownership</td>' : !r.gross1 && r.cap1 ? `<td colspan="5" class="pf-mut" style="text-align:center">no operating distribution · ${fmtM(r.cap1)} refinance proceeds (return of capital)</td>` : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
       <td>${fmtM(r.gross1)}</td><td class="pf-mut">${r.roeEq ? pct(r.gross1 / r.roeEq) : '—'}</td>
-      <td class="pf-mut">${r.amf1 ? '(' + fmtM(r.amf1) + ')' : '$0'}</td>
+      <td class="pf-mut">${r.amf1 ? '(' + fmtM(r.amf1) + ')' : '$0'}${r.amfDef ? `<br><span style="font-size:10px">${fmtM(r.amfDef)} deferred</span>` : ''}</td>
       <td><b>${fmtM(r.dist1)}</b></td><td class="pf-roe">${r.roeEq ? pct(r.dist1 / r.roeEq) : '—'}</td>`}</tr>`).join('');
     // paired bars: closing vs projected IRR
     const withIrr = rows.filter(r => r.rt || r.uo), max = Math.max(0.2, ...withIrr.map(r => Math.max(r.rt ? r.rt.irr : 0, r.uo ? r.uo.irr : 0)));

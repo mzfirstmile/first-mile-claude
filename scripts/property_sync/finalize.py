@@ -95,6 +95,8 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
         y.pop("amf", None)
         if y["year"] in amf and y["year"] >= cur:
             y["amf"] = amf[y["year"]]
+        if y.get("amf_override") is not None:   # cash-constrained year: fee actually payable (rest deferred)
+            y["amf"] = y["amf_override"]
     data.pop("equity_basis", None)
     if not eq or data.get("no_distributions"):
         return
