@@ -84,6 +84,14 @@ async function getGraphToken(): Promise<string> {
 // Richard's Outlook rule forwards Check Point (Harmony Email) quarantine notices here so
 // the quarantine-digest function can roll them into a Monday digest. They must NOT get an
 // auto-reply or deal-intake pass. Keep in sync with quarantine-digest/index.ts.
+// Replies to the monthly property snapshot / audit emails are worked by a Claude task on
+// Morris's Mac (scripts/property_sync/feedback.py), not answered here. Only these senders.
+const SNAPSHOT_FEEDBACK_SENDERS = ["mz@firstmilecap.com", "aalapatt@firstmilecap.com"];
+function isSnapshotFeedback(subject: string | null, from: string | null): boolean {
+  return /(monthly property snapshot|property audit)/i.test(subject || "") &&
+    SNAPSHOT_FEEDBACK_SENDERS.includes((from || "").toLowerCase().trim());
+}
+
 function isQuarantineNotice(subject: string | null, body: string | null): boolean {
   const s = (subject || "").toLowerCase();
   const b = (body || "").toLowerCase().slice(0, 4000);
@@ -465,7 +473,21 @@ serve(async (req: Request) => {
   }
 
   try {
-    const { emailId } = await req.json();
+    const body = await req.json();
+    const { emailId } = body;
+
+    // Threaded reply from the Mac-side snapshot feedback task. Only for emails already
+    // tagged snapshot_feedback, so it can't be used to answer arbitrary mail.
+    if (body.action === "thread_reply") {
+      const sbR = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SB_SERVICE_KEY")!);
+      const { data: orig } = await sbR.from("emails").select("*").eq("id", emailId).single();
+      if (!orig || orig.ai_category !== "snapshot_feedback" || !body.html) {
+        return new Response(JSON.stringify({ error: "not a snapshot feedback email" }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+      await sendReply(await getGraphToken(), orig, String(body.html), body.attachments || []);
+      return new Response(JSON.stringify({ success: true }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
 
     if (!emailId) {
       return new Response(
@@ -518,6 +540,17 @@ serve(async (req: Request) => {
         JSON.stringify({ skipped: true, reason: "claimed by another process" }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
+    }
+
+    // Snapshot / audit feedback → queued for the Claude task on Morris's Mac; short acknowledgement now.
+    if (isSnapshotFeedback(email.subject, email.from_address)) {
+      await sb.from("emails").update({ ai_category: "snapshot_feedback" }).eq("id", emailId);
+      try {
+        await sendReply(await getGraphToken(), email,
+          "<p>Got it. This is queued for Claude, which will reply in this thread with what it found and what it changed. Nothing goes to the partners until Morris approves it.</p>");
+      } catch (e) { console.log("snapshot ack failed", e); }
+      return new Response(JSON.stringify({ queued: true, reason: "snapshot feedback" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
     // Quarantine notices are queued for the weekly digest — claimed (replied_at set above) but never answered.

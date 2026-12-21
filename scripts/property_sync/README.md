@@ -145,3 +145,14 @@ only advance when a Yardi Budget Comparison / 12-month statement is filed. Red B
 Paramount's COA and is not loaded by `sync_gl.py`; its snapshot uses Paramount's books.
 1700 East Putnam's 2027 budget is the Yardi "Monthly-Cash-Flow-Summary" in the Budgets folder
 (the approved workbook only carries annual totals; both tie to the dollar).
+
+## Email replies (snapshot / audit feedback)
+
+Replies from Morris (mz@) or Anthony (aalapatt@) to a "Monthly property snapshots…" or
+"Property audit…" email are tagged `ai_category='snapshot_feedback'` by `auto-reply`, which
+sends a one-line acknowledgement and nothing else. `feedback.py pending` lists them with their
+thread; after diagnosing and fixing (data → snapshot JSON + finalize + push_snapshot; logic →
+property-snapshot.js / scripts, commit + push), answer with `feedback.py reply <id> <html>`
+(threaded, from aiassistant@, via auto-reply `action:'thread_reply'`, which only works on
+snapshot_feedback emails) and close with `feedback.py done <id>`. Partner sends still need
+Morris's approval (`partners_approved`).
