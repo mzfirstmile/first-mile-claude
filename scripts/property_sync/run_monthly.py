@@ -216,9 +216,15 @@ def cmd_email(a):
     rows = "".join(f"<tr><td>{n}</td><td>{'closed' if v['closed'] else 'not closed yet'}</td>"
                    f"<td>{dt.date(y, v['closed_through'], 1).strftime('%b') if v['closed_through'] else '—'}</td></tr>"
                    for n, v in status.items())
-    intro = (f"<p>Attached is the monthly property snapshot for {month}: one 11×17 landscape spread per property "
-             "(stacking plan with current base rents, year-end occupancy, cash and reserves; annual cash flow with "
-             "prior years' distributions, the 5-year NOI forecast and the capital plan).</p>")
+    intro = (f"<p>Attached is the monthly property snapshot for {month}.</p>"
+             "<p><b>Page 1, portfolio summary:</b></p><ul>"
+             "<li>Projected IRR and equity multiple for each property, next to the original underwriting at closing</li>"
+             "<li>Current- and next-year NOI, and next-year cash after debt service and capital</li>"
+             "<li>Next year's planned distributions: gross, less First Mile's asset management fee, net to investors, "
+             "with gross and net return on equity</li></ul>"
+             "<p>Each property then has two 11×17 pages: the stacking plan with current base rents, year-end occupancy, "
+             "cash and reserves; and the annual cash flow with prior years' distributions, the 5-year NOI forecast and "
+             "the capital plan with paid / unpaid status.</p>")
     if not partners:
         intro = ("<p><b>Review copy — this went to Morris only.</b> Reply to approve sending it to the partners.</p>" + intro)
     if rows and not partners:  # books-through table is for Morris's review copy only
