@@ -278,10 +278,13 @@
   const cxGroup = p => { const c = (p.category || '').toLowerCase();
     return /opex/.test(c) ? 'opex' : (/^(ti|lc)\b|ti\/lc|tenant|leasing/.test(c) ? 'tilc' : 'bb'); };
   const commitPill = p => p.commitment === 'contractual' ? '<span class="ps-pill" style="background:#e3f4ea;color:#1b7a43">Contractual</span>'
-    : (p.commitment === 'speculative' ? '<span class="ps-pill" style="background:#fdf0dc;color:#9a5b00">Speculative</span>' : '');
+    : p.commitment === 'speculative' ? '<span class="ps-pill" style="background:#fdf0dc;color:#9a5b00">Speculative</span>'
+    : (p.commitment === 'planned' ? '<span class="ps-pill" style="background:#e8eef8;color:#2b4c7e">Planned</span>' : '');
   const cxSplit = list => { const c = list.filter(p => p.commitment === 'contractual').reduce((a, p) => a + (+p.amount || 0), 0),
     s = list.filter(p => p.commitment === 'speculative').reduce((a, p) => a + (+p.amount || 0), 0);
-    return (c || s) ? `<span class="ps-note" style="display:inline;margin-left:6px;font-weight:400">contractual ${fmtD(c)} · speculative ${fmtD(s)}</span>` : ''; };
+    const pl = list.filter(p => p.commitment === 'planned').reduce((a, p) => a + (+p.amount || 0), 0);
+    const parts = [c && 'contractual ' + fmtD(c), s && 'speculative ' + fmtD(s), pl && 'planned ' + fmtD(pl)].filter(Boolean);
+    return parts.length && !(parts.length === 1 && pl) ? `<span class="ps-note" style="display:inline;margin-left:6px;font-weight:400">${parts.join(' · ')}</span>` : ''; };
   function capexHTML(fc, opts = {}) {
     injectCss();
     const cp = fc && fc.data && fc.data.capex_plan;
@@ -296,7 +299,7 @@
     const capital = cp.projects.filter(p => cxGroup(p) !== 'opex');
     if (opts.compact) {   // printed page: section header / lines / subtotal rows, balanced over two columns
       const short = p => payStatus(p).replace(/>Not paid · due /, '>Due ').replace(/>Paid \$[\d,]+ of \$[\d,]+[^<]*</, () => `>Part paid ${fmtD(p.paid)}<`);
-      const pillC = p => commitPill(p).replace('>Contractual<', '>Contr.<').replace('>Speculative<', '>Spec.<');
+      const pillC = p => commitPill(p).replace('>Contractual<', '>Contr.<').replace('>Speculative<', '>Spec.<').replace('>Planned<', '>Plan.<');
       const span = 2 + (hasCm ? 1 : 0);
       const rows = [];
       groups.forEach(([k, t, list]) => {
@@ -317,7 +320,7 @@
       <tr class="k"><td colspan="${nc - 1}">Subtotal — ${esc(t)}${k !== 'opex' ? cxSplit(list) : ''}</td><td>${fmtD(sum(list))}</td></tr>`).join('')}
       <tr class="k"><td colspan="${nc - 1}">Total${hasCm ? cxSplit(capital) : ''}</td><td>${fmtD(totalAmt)}</td></tr>
       ${hasSt ? `<tr><td colspan="${nc - 1}">Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>` : ''}
-    </tbody></table>${hasCm ? '<div class="ps-note">Contractual = a signed lease, amendment or contract obliges the spend. Speculative = no signed lease or contract yet (spec suites, unsigned deals, or building projects that can still be deferred or resized).</div>' : ''}</div>`;
+    </tbody></table>${hasCm ? '<div class="ps-note">TI &amp; leasing commissions: Contractual = a signed lease or amendment obliges the spend; Speculative = no signed lease yet (spec suites, unsigned deals). Base building work is Planned (budgeted building projects). Type follows the property budget.</div>' : ''}</div>`;
   }
 
   // ── cash position + reserves ──
