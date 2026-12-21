@@ -509,7 +509,7 @@
       <td>${r.occ != null ? pct(r.occ) : '—'}</td><td>${fmtM(r.noi0)}</td><td>${fmtM(r.noi1)}</td>
       <td class="${r.cf1 < 0 ? 'neg' : ''}">${r.cf1 != null ? fmtM(r.cf1) : '—'}</td>
       <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td>
-      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">no First Mile ownership</td>' : !r.gross1 && r.cap1 ? `<td colspan="5" class="pf-mut" style="text-align:center">no operating distribution · ${fmtM(r.cap1)} refinance proceeds (return of capital)</td>` : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
+      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">no First Mile ownership</td>' : !r.gross1 && r.cap1 ? `<td colspan="5" class="pf-mut" style="text-align:center;white-space:normal">${fmtM(r.cap1)} refi proceeds (return of capital); no operating distribution</td>` : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
       <td>${fmtM(r.gross1)}</td><td class="pf-mut">${r.roeEq ? pct(r.gross1 / r.roeEq) : '—'}</td>
       <td class="pf-mut">${r.amf1 ? '(' + fmtM(r.amf1) + ')' : '$0'}${r.amfDef ? `<br><span style="font-size:10px">${fmtM(r.amfDef)} deferred</span>` : ''}</td>
       <td><b>${fmtM(r.dist1)}</b></td><td class="pf-roe">${r.roeEq ? pct(r.dist1 / r.roeEq) : '—'}</td>`}</tr>`).join('');
@@ -528,7 +528,7 @@
         <div class="rp-box"><table class="pf-t">
           <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="4">Operations</th><th></th><th colspan="5">${curY + 1} plan — gross, First Mile fee, net to investors</th></tr>
           <tr><th>Property</th><th>Equity (UW)</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Projected now</th><th>At closing</th><th>Change</th>
-            <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; cap.</th><th>${curY} distributed YTD (net)</th><th>Gross distribution</th><th>Gross RoE</th><th>Asset mgmt fee</th><th>Net to investors</th><th>Net RoE</th></tr>
+            <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; cap.</th><th>${curY} distributed YTD (net)</th><th>Gross</th><th>Gross RoE</th><th>Asset mgmt fee</th><th>Net to investors</th><th>Net RoE</th></tr>
           ${tr}</table></div>
         <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:.18in;min-height:0">
           <div class="rp-box"><h3>Levered IRR — at closing (grey) vs projected now (blue)</h3>${bars}</div>
