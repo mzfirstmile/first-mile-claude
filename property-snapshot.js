@@ -373,6 +373,11 @@
   .rp-col{display:flex;flex-direction:column;gap:.14in;min-height:0;min-width:0}
   .rp-box{border:1px solid #dde1e6;border-radius:8px;padding:.1in .14in;min-width:0}
   .rp-plan table{width:100%;font-size:13px}.rp-plan td,.rp-plan th{padding:2px 4px;text-align:right}.rp-plan td:first-child,.rp-plan th:first-child{text-align:left}.rp-plan .pos{color:#1a7f4b;font-weight:600}.rp-plan .neg{color:#c0392b;font-weight:600}.rp-plan .ps-sub{font-size:9.5px;margin-top:3px}
+  .pf-t{width:100%;border-collapse:collapse;font-size:15px}.pf-t th{font-size:11.5px;color:#5b6472;font-weight:600;text-align:right;padding:4px 6px;border-bottom:1.5px solid #12355b}.pf-t tr.pf-g th{border-bottom:none;text-align:center;color:#12355b;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .pf-t td{padding:5px 6px;text-align:right;border-bottom:1px solid #e3e6ea;white-space:nowrap}.pf-t td:first-child,.pf-t th:first-child{text-align:left}.pf-name img{height:.42in;width:.62in;object-fit:cover;border-radius:4px;vertical-align:middle;margin-right:.1in}
+  .pf-big{font-size:21px;font-weight:700;color:#12355b}.pf-mut{color:#6b7280}.pf-t .pos,.pf-bar .pos{color:#1a7f4b;font-weight:600}.pf-t .neg{color:#c0392b;font-weight:600}
+  .pf-bar{display:flex;align-items:center;margin:.02in 0}.pf-bl{width:2.1in;font-size:12.5px;font-weight:600}.pf-bt{flex:1;font-size:12px;line-height:1.05}.pf-b{display:inline-block;height:.12in;vertical-align:middle;border-radius:2px;margin:1px .06in 1px 0}.pf-b0{background:#c7ccd3}.pf-b1{background:#2a6db0}
+  .pf-notes ul{margin:0;padding-left:16px;font-size:11.5px;line-height:1.35}.pf-notes li{margin:0 0 4px}
   .rp-box h3{margin:0 0 .06in;font-size:13px;color:#12355b;text-transform:uppercase;letter-spacing:.04em}
   .rp-foot{font-size:9.5px;color:#8a919c;display:flex;justify-content:space-between}
   .rp-page .ps-wrap{font-size:12px}
@@ -475,12 +480,67 @@
       return c.toDataURL('image/jpeg', 0.8);
     } catch (e) { return url; }
   }
+  // Portfolio summary: projected IRR / EMx vs the closing plan for every property, first page of the combined PDF.
+  function portfolioHTML(items) {
+    const asOf = items.map(it => it.snap.forecast && it.snap.forecast.as_of).filter(Boolean).sort().pop() || new Date().toISOString().slice(0, 10);
+    const month = new Date(asOf + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const curY = new Date(asOf).getFullYear();
+    const x = (v, d = 2) => v == null ? '—' : (+v).toFixed(d) + 'x';
+    const rows = items.map(it => {
+      const fc = it.snap.forecast, st = it.snap.stacking, d = (fc && fc.data) || {};
+      const uo = d.uw_original && d.uw_original.irr != null ? d.uw_original : null, rt = d.returns && d.returns.irr != null ? d.returns : null;
+      const y = (n) => (d.years || []).find(r => r.year === n) || {};
+      const cy = y(curY), ny = y(curY + 1);
+      const eq = (rt && rt.equity) || (uo && uo.equity) || null;
+      return { name: it.meta.name, photo: it.meta.photo, uo, rt, eq, occ: st && st.data.occupancy_pct,
+        noi0: cy.noi, noi1: ny.noi, cf1: ny.cash_flow_after_debt,
+        dist0: d.no_distributions ? null : d.distributed_ytd && d.distributed_ytd.amount,
+        dist1: d.no_distributions ? null : (ny.distribution != null ? ny.distribution - (ny.amf || 0) : null),
+        roe1: d.no_distributions ? null : ny.roe, noDist: d.no_distributions };
+    });
+    const chg = (a, b, f) => a == null || b == null ? '' : Math.abs(b - a) < 0.005 ? '<span class="pf-mut">no change</span>' : `<span class="${b - a < 0 ? 'neg' : 'pos'}">${b - a >= 0 ? '+' : ''}${f(b - a)}</span>`;
+    const tr = rows.map(r => `<tr>
+      <td class="pf-name">${r.photo ? `<img src="${esc(r.photo)}" alt="">` : ''}<b>${esc(r.name)}</b></td>
+      <td>${r.eq ? fmtM(r.eq) : '—'}</td>
+      <td class="pf-big">${r.rt ? pct(r.rt.irr) : '—'}</td><td class="pf-mut">${r.uo ? pct(r.uo.irr) : '—'}</td><td>${r.uo && r.rt ? chg(r.uo.irr * 100, r.rt.irr * 100, v => v.toFixed(1) + ' pts') : ''}</td>
+      <td class="pf-big">${r.rt ? x(r.rt.emx) : '—'}</td><td class="pf-mut">${r.uo ? x(r.uo.emx) : '—'}</td><td>${r.uo && r.rt ? chg(+r.uo.emx, +r.rt.emx, v => v.toFixed(2) + 'x') : ''}</td>
+      <td>${r.occ != null ? pct(r.occ) : '—'}</td><td>${fmtM(r.noi0)}</td><td>${fmtM(r.noi1)}</td>
+      <td class="${r.cf1 < 0 ? 'neg' : ''}">${r.cf1 != null ? fmtM(r.cf1) : '—'}</td>
+      <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td><td>${r.noDist ? 'n/a' : (r.dist1 != null ? fmtM(r.dist1) : '—')}</td>
+      <td>${r.roe1 != null ? pct(r.roe1) : (r.noDist ? 'n/a' : '—')}</td></tr>`).join('');
+    // paired bars: closing vs projected IRR
+    const withIrr = rows.filter(r => r.rt || r.uo), max = Math.max(0.2, ...withIrr.map(r => Math.max(r.rt ? r.rt.irr : 0, r.uo ? r.uo.irr : 0)));
+    const bw = 5.2;  // inches for the longest bar
+    const bars = withIrr.map(r => `<div class="pf-bar"><div class="pf-bl">${esc(r.name)}</div><div class="pf-bt">
+      <div class="pf-b pf-b0" style="width:${(r.uo ? r.uo.irr : 0) / max * bw}in"></div><span class="pf-v pf-mut">${r.uo ? pct(r.uo.irr) : 'no closing UW'}</span>
+      <br><div class="pf-b pf-b1" style="width:${(r.rt ? r.rt.irr : 0) / max * bw}in"></div><span class="pf-v"><b>${r.rt ? pct(r.rt.irr) : '—'}</b> ${r.rt ? x(r.rt.emx) : ''}</span></div></div>`).join('');
+    const notes = rows.filter(r => r.uo || r.rt).map(r => `<li><b>${esc(r.name)}</b> — closing: ${esc(String((r.uo && r.uo.label) || '—').replace(/\s*\(.*$/, ''))}; now: ${esc((r.rt && r.rt.label) || '—')}</li>`).join('');
+    return `<div class="rp-page">
+      <div class="rp-head">${items[0] && items[0].meta.logo ? `<img class="logo" src="${esc(items[0].meta.logo)}" alt="">` : ''}
+        <div><h1>Portfolio summary</h1><div class="s">Projected returns vs. the original plan at closing · ${rows.length} properties</div></div>
+        <div class="r"><b>Monthly property snapshot — ${esc(month)}</b><br>Prepared ${esc(asOf)} · First Mile Capital · Confidential</div></div>
+      <div class="rp-body" style="grid-template-rows:auto 1fr;gap:.16in">
+        <div class="rp-box"><table class="pf-t">
+          <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="4">Operations</th><th colspan="3">Distributions to investors</th></tr>
+          <tr><th>Property</th><th>Equity (UW)</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Projected now</th><th>At closing</th><th>Change</th>
+            <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; capital</th><th>${curY} YTD</th><th>${curY + 1} plan</th><th>${curY + 1} return on equity</th></tr>
+          ${tr}</table></div>
+        <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:.18in;min-height:0">
+          <div class="rp-box"><h3>Levered IRR — at closing (grey) vs projected now (blue)</h3>${bars}</div>
+          <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
+            <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
+            <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
+            <li>Distributions are shown net of First Mile's asset-management fee. 575 Broadway has no First Mile ownership, so no distributions or returns are shown.</li>
+            ${notes}</ul></div>
+        </div></div>
+      <div class="rp-foot"><span>Detail for each property follows (two pages each).</span><span>Portfolio summary</span></div></div>`;
+  }
   // Several properties in one document (one PDF for the monthly partner email).
   function reportDocumentMulti(items) {
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Monthly property snapshots</title>
       <style>${CSS}${REPORT_CSS}</style></head><body>
-      ${items.map(it => reportHTML(it.snap, it.meta)).join('')}</body></html>`;
+      ${portfolioHTML(items)}${items.map(it => reportHTML(it.snap, it.meta)).join('')}</body></html>`;
   }
 
-  window.PropSnap = { load, stackingHTML, forecastHTML, occupancyChart, capexHTML, cashHTML, forecastTabHTML, reportHTML, reportDocument, reportDocumentMulti, thumb, REPORT_CSS, fmt: { fmtK, fmtM, fmtD, pct, sf, esc } };
+  window.PropSnap = { load, stackingHTML, forecastHTML, occupancyChart, capexHTML, cashHTML, forecastTabHTML, reportHTML, reportDocument, reportDocumentMulti, portfolioHTML, thumb, REPORT_CSS, fmt: { fmtK, fmtM, fmtD, pct, sf, esc } };
 })();
