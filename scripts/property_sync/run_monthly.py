@@ -130,6 +130,21 @@ def print_pdf(query, out):
                    capture_output=True, timeout=240)
     if not out.exists() or out.stat().st_size < 20000:
         raise RuntimeError(f"PDF not produced: {out}")
+    try:  # lossless: Chrome writes uncompressed duplicate fonts/objects (~12% smaller, keeps the combined PDF under the email limit)
+        import warnings
+        from pypdf import PdfWriter
+        warnings.filterwarnings("ignore")
+        w = PdfWriter(clone_from=str(out))
+        for pg in w.pages:
+            pg.compress_content_streams(level=9)
+        w.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+        tmp = out.with_suffix(".tmp.pdf"); w.write(str(tmp))
+        if 20000 < tmp.stat().st_size < out.stat().st_size:
+            tmp.replace(out)
+        else:
+            tmp.unlink()
+    except Exception as e:  # noqa: BLE001
+        print(f"  (compression skipped: {e})")
 
 
 def cmd_pdfs(_):
