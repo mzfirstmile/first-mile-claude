@@ -43,6 +43,7 @@ PROJECT_DIR = SCRIPT_DIR.parent
 CONFIG_JS = PROJECT_DIR / "config.js"
 
 DROPBOX_ROOTS = [
+    Path.home() / "Library" / "CloudStorage" / "Dropbox-FirstMileProp",
     Path.home() / "First Mile Prop Dropbox",
     Path.home() / "Library" / "CloudStorage" / "First Mile Prop Dropbox",
     Path.home() / "Library" / "CloudStorage" / "Dropbox-FirstMileCapital",
@@ -920,11 +921,10 @@ def discover_files(explicit_file: str | None, only_property: str | None) -> dict
             continue
         if only_property and only_property.lower() not in child.name.lower():
             continue
-        acct = find_accounting_folder(child)
-        if not acct:
-            print(f"  ⏭  {child.name}: no accounting subfolder")
-            continue
-        bs = latest_balance_sheet(acct)
+        pid = next((v for key, v in FOLDER_TO_PROPERTY.items()
+                    if key in child.name.lower().replace(",", "") or child.name.lower() in key), None)
+        code = next((k for k, v in PROPERTY_MAP.items() if v["id"] == pid), None)
+        bs = newest_balance_sheet(child, code)
         if not bs:
             print(f"  ⏭  {child.name}: no Balance_Sheet*.xlsx found")
             continue
@@ -932,6 +932,86 @@ def discover_files(explicit_file: str | None, only_property: str | None) -> dict
         out[child.name] = bs
     return out
 
+
+
+# ── PDF balance sheets + period-by-content selection (2026-12-21) ──
+def pdf_to_xlsx(path: Path) -> Path:
+    """Yardi Balance Sheet printed to PDF → a temp xlsx in the GL-coded layout
+    parse_balance_sheet() already understands (col0 GL, col1 name, col2 balance)."""
+    import subprocess, tempfile
+    txt = subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True).stdout
+    wb = openpyxl.Workbook(); ws = wb.active
+    hdr_done = False
+    for line in txt.splitlines():
+        t = line.strip()
+        if not t or t.startswith("Page ") or re.search(r"Page \d+$", t) and "(" not in t:
+            pass
+        m_prop = re.match(r"^(.+?\(p\d+\))", t)
+        if m_prop and not hdr_done:
+            ws.append(["Balance Sheet"]); ws.append([m_prop.group(1)]); continue
+        if t.lower().startswith("period") and not hdr_done:
+            ws.append([t]); ws.append(["Book"]); hdr_done = True; continue
+        m = re.match(r"^(\d{4}[a-zA-Z]?)\s{2,}(.+?)(?:\s{2,}(\(?-?[\d,]+\.\d{2}\)?))?$", t)
+        if m:
+            amt = m.group(3)
+            v = None
+            if amt:
+                neg = amt.startswith("(") or amt.startswith("-")
+                v = float(amt.strip("()-").replace(",", "")) * (-1 if neg else 1)
+            ws.append([m.group(1), m.group(2).strip(), v])
+    out = Path(tempfile.mkdtemp()) / (path.stem + ".xlsx")
+    wb.save(out)
+    return out
+
+
+def content_period(path: Path):
+    """(year, month) printed inside the file ('Period = Nov 2026' / '11/2026')."""
+    try:
+        if path.suffix.lower() == ".pdf":
+            import subprocess
+            head = subprocess.run(["pdftotext", "-l", "1", "-layout", str(path), "-"],
+                                  capture_output=True, text=True, timeout=60).stdout[:600]
+        else:
+            ws = openpyxl.load_workbook(path, read_only=True, data_only=True).active
+            head = " ".join(str(c) for r in ws.iter_rows(max_row=5, values_only=True) for c in r if c)
+    except Exception:
+        return None
+    m = re.search(r"period\s*=\s*.*?(\d{1,2})/(\d{4})\s*$", head.split("Book")[0], re.I) or \
+        re.search(r"period\s*=\s*[^\n]*?[-–]\s*(\d{1,2})/(\d{4})", head, re.I)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    m = re.search(r"period\s*=\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+(\d{4})", head, re.I)
+    if m:
+        return int(m.group(2)), MONTH_ABBR[m.group(1).lower()[:3]]
+    return None
+
+
+def newest_balance_sheet(prop_folder: Path, code: str | None):
+    """Search the whole property folder (xlsx + pdf, incl. Archive / data-room copies)
+    and return the file whose printed period is newest; newest mtime breaks ties."""
+    best = None
+    cutoff = time.time() - 400 * 86400
+    for p in prop_folder.rglob("*"):
+        n = p.name.lower()
+        if n.startswith(("~$", ".")) or p.suffix.lower() not in (".xlsx", ".pdf"):
+            continue
+        if not re.search(r"balance[ _]?sheet", n):
+            continue
+        try:
+            if p.stat().st_mtime < cutoff:
+                continue
+        except OSError:
+            continue
+        m = re.search(r"(p\d{7})", n)
+        if code and m and m.group(1) != code:
+            continue
+        per = content_period(p)
+        if not per:
+            continue
+        key = (per, p.stat().st_mtime)
+        if not best or key > best[0]:
+            best = (key, p)
+    return best[1] if best else None
 
 # ─────────────────────────────────────────────────────────────────────────
 # Main
@@ -999,7 +1079,8 @@ def main() -> int:
             print(f"  ✓ materialized ({path.stat().st_size:,} bytes)")
 
         try:
-            parsed = parse_balance_sheet(path)
+            parsed = parse_balance_sheet(pdf_to_xlsx(path) if path.suffix.lower() == ".pdf" else path)
+            parsed["source_file"] = path.name
         except Exception as e:
             print(f"  ✗ parse error: {e}")
             continue

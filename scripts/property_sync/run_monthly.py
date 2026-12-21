@@ -94,10 +94,16 @@ def cmd_gl(a):
         r = subprocess.run([sys.executable, "-u", str(Path(__file__).parent / "sync_gl.py"), "--commit", "--property", p["id"]],
                            capture_output=True, text=True)
         log.open("a").write(r.stdout + r.stderr)
+    # balance sheets (newest printed period per property, xlsx or pdf) → balance_sheet_items
+    r = subprocess.run([sys.executable, "-u", str(PROJECT_DIR / "scripts/sync_balance_sheets.py"), "--commit"],
+                       capture_output=True, text=True)
+    log.open("a").write("\n== balance sheets ==\n" + r.stdout + r.stderr)
+    bs = {row["property_id"]: row["p"] for row in sql("select property_id, max(period) p from balance_sheet_items group by 1")}
     status = {}
     for p in SYNCED:
         months = closed_months(p["id"], y)
-        status[p["name"]] = {"closed_through": max(months) if months else None, "closed": m in months}
+        status[p["name"]] = {"closed_through": max(months) if months else None, "closed": m in months,
+                             "balance_sheet": bs.get(p["id"])}
     s["open"] = [p["id"] for p in SYNCED if not status[p["name"]]["closed"]]
     s["status_by_property"] = status
     s["first_pass" if dt.date.today().day < 20 else "recheck"] = dt.datetime.now().isoformat(timespec="seconds")
