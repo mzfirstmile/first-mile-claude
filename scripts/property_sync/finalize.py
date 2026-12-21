@@ -76,7 +76,7 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
         if row.get("free_rent_override") is not None:
             return row["free_rent_override"]
         g = gl.get(year) or gl.get(str(year)) or {}
-        if pid not in SKIP_BOOKS and g.get("revenue") and row.get("basis", g.get("basis")) in ("actual", "actual+budget", "budget") \
+        if pid not in SKIP_BOOKS and g.get("revenue") and row.get("basis", g.get("basis")) in ("actual", "actual+budget", "budget", "cash flow forecast") \
                 and year <= cur + 1:
             return g.get("free_rent") or 0
         v = fr_uw.get(str(year))

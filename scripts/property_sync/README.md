@@ -118,7 +118,10 @@ Signs: cash in positive, cash out negative (as in the workbooks).
 2. `python3 run_monthly.py gl` — loads approved budgets + every closed month it can find
    (`sync_gl.py --commit`), and records per property whether last month is closed.
    On the 20th only the properties still open are re-synced.
-3. Refresh the snapshots for every property (Deforest + the Metropolitans have no Yardi
+3. `python3 run_monthly.py preflight` — exit code 2 = inputs are missing (books, balance
+   sheet, budget, distributions, closing UW); it has emailed Morris the list. Stop there and
+   report; build only after he fixes them or replies to go ahead (`--ignore` to override).
+4. Refresh the snapshots for every property (Deforest + the Metropolitans have no Yardi
    books — refresh from their UW / rent roll / cash files only):
    - Re-read the newest stacking plan, ongoing UW, cash flow workbook, rent roll,
      `0. Overall Property Management/Lease Amendment Tracking Sheet.xlsx`, and anything new
@@ -126,18 +129,33 @@ Signs: cash in positive, cash out negative (as in the workbooks).
    - Start from last month's JSON (`property_snapshots`, latest `as_of`) and change only what
      moved; every UW change goes in `adjustments` with the reason. Keep narratives in sync
      with the numbers.
+   - Next year's NOI comes from the property's latest Accounting CASH FLOW workbook when it
+     has one (Morris 2026-12-21), not the approved budget: `python3 cf_next_year.py <dir>`
+     writes `next_year_cf.json` (61 S Paramus, 340 and 1700 have workbooks; 575 / Deforest use
+     their UW files; the rest stay on budget). Add `free_rent` / `narrative` there by hand when
+     the workbook's NOI moves for free rent (e.g. 1700 2027: Millennium $1.51M).
+   - Also in the work folder: `closing_uw.json` (underwriting at closing, per property),
+     `capex_status.json` (paid / not paid / expected month per capital-plan line — re-check
+     against the GL, construction payment histories and the cash workbook every month),
+     `free_rent.json`, `equity.json`. Asset management fees come from the Investor Waterfalls
+     ledger, which is loaded from `0.2 FMC Executive/4. Accounting/First Mile Monthly Distro
+     Checklist.xlsx` — if that file changed since the last import, update the ledger first.
+   - Audit while refreshing: anything that doesn't tie (cash forecast vs balance sheet / GL,
+     a capital item paid and still planned, a missing project) goes in a "Property audit —
+     <Month>" email to Morris + Anthony (aalapatt@) with the numbers on both sides.
    - Write `<property_id>_<kind>.json` + `distribution_history.json` to a work folder, run
      `python3 finalize.py <dir>` (books numbers, history, Osaic naming) — fix any
      "CHECK NARRATIVE" lines it prints — then `python3 push_snapshot.py <file>` for each.
-4. `python3 run_monthly.py pdfs` — prints the 11×17 PDFs (combined + per property) to
+5. `python3 run_monthly.py pdfs` — prints the 11×17 PDFs (combined + per property) to
    `~/fm-jobs/property-sync/pdfs/<YYYY-MM>/` and copies them to Dropbox
    `2.1 FMC Property Management/0. Overall Property Management/Monthly Property Snapshots/<YYYY-MM>/`.
    Look at the combined PDF before sending (page images via `pdftoppm`).
-5. `python3 run_monthly.py email --partners` — goes to Morris, Ricky, Toby and Stanley
+6. `python3 run_monthly.py email --partners` — goes to Morris, Ricky, Toby and Stanley
    only once `partners_approved: true` is in `~/fm-jobs/property-sync/state.json`
    (set it only on Morris's say-so); until then Morris gets a review copy.
    On the 15th, send only if every property is closed; otherwise wait for the 20th and send
-   then whatever is closed (the email lists each property's closed-through month).
+   then whatever is closed (Morris's review copy lists each property's closed-through month;
+   the partner email does not).
 6. `python3 run_monthly.py done --note "…"`.
 
 Gotchas: 575 Broadway files monthly "Work Papers" (a trial balance), not a P&L — its actuals
