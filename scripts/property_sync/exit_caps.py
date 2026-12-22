@@ -26,7 +26,8 @@ A61 = "Annual CF - Current Q4 2026"
 # dates None = yearly periods with a plain IRR · sale: date when the file has no dated columns
 SPEC = {
     "recqfxJfdqCXCLOuD": dict(file="2.1*/61 S*/0*/H*/Ongoing*/61 SP*v12 2026.xlsx", cf=("Current Returns Summary", 73, "D", "N"),
-                              dates=("Current Returns Summary", 9, "D", "N"), price=(A61, "C80"), cap=("Assumptions", "C8"), cost=.03,
+                              dates=("Current Returns Summary", 9, "D", "N"), price=(A61, "C80"), cap=("Assumptions", "C8"), cost=.065,   # 3% + 3.5% NJ seller fee
+                             
                               t12=[(A61, "I34", 1)]),
     "recQX1kpeJKqIzvkU": dict(file="2.1*/Paramus Plaza/0*/H*/ongoing*/*v8 2026.xlsx", cf=("Current Returns Summary", 67, "D", "L"),
                               dates=("Current Returns Summary", 9, "D", "L"), labels="Exit Cap Sensitivity", cost=.03,
