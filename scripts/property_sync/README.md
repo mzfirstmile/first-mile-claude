@@ -179,6 +179,16 @@ Paramount's COA and is not loaded by `sync_gl.py`; its snapshot uses Paramount's
 1700 East Putnam's 2027 budget is the Yardi "Monthly-Cash-Flow-Summary" in the Budgets folder
 (the approved workbook only carries annual totals; both tie to the dollar).
 
+## Adding a property: history, chart and layout rules (Morris 2026-12-22)
+
+1. **Closing date:** add `{property_id: {"acquired": "YYYY-MM-DD"}}` to `pnl_history.json` in the work folder. The bar chart starts there.
+2. **Every year since acquisition:** load closed years from year-end reports (property `4 - Accounting`, `6 - Investors/Investor Reports`, lender requests) into `years`, each with revenue, opex, noi and `pnl_source`. NOI is before G&A, TI/LC, capital and debt. Use the investor report's own NOI when it states one. Never estimate a missing year; the chart shows "No report".
+3. **First year (stub):** under 3 full months of ownership → the chart skips the year. 3 months or more → the chart scales it to a full year by days owned and marks it †. Set `partial` (for example "Jun 28–Dec") when that year's books start at closing: on the year's row, or under `"partial": {"2025": "Jan 21–Dec"}` when the year comes from the GL tables. If the books cover the full calendar year, leave `partial` out (575 Broadway 2025). The Forecast & Cash table and the PDF always show the actual partial-year figures.
+4. **Next year:** shown as dashed bars with an asterisk, "forecast only".
+5. **Stacking plan:** give every leased suite a `lease_exp`; the LXD prints on its own line under the tenant.
+6. **Reserves:** name accounts so the split finds them: "TI" or "leasing" → Leasing; "repairs", "replacement", "capital" or "capex" → Repairs / capex. Taxes, insurance, security and other escrows count only in the total.
+7. **PDF:** keep the combined file under 2.9 MB; pages shrink their text to fit, so check that small print is still readable.
+
 ## 41 Flatbush (added 2026-12-22)
 
 Asset management only, like 575 Broadway: no distributions, RoE or closing underwriting. JLL keeps the

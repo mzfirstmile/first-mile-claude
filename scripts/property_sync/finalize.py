@@ -166,6 +166,8 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
             row.update(revenue=round(g["revenue"], 2), opex=round(g["opex"], 2), noi=round(g["noi"], 2))
         elif str(y) in ((pnl or {}).get("years") or {}):   # closed year not in our GL tables: year-end report totals
             row.update(pnl["years"][str(y)])
+        if row.get("noi") is not None and str(y) in ((pnl or {}).get("partial") or {}):   # first year of ownership, books from the closing date
+            row["partial"] = pnl["partial"][str(y)]
         if pid not in NO_DISTRIBUTIONS and y in dh:
             row.update(distributed=dh[y].get("distributed"), amf=dh[y].get("amf"), capital=dh[y].get("capital"),
                        distribution_source=dh[y].get("source"), distribution_confidence=dh[y].get("confidence"))

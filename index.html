@@ -4816,17 +4816,22 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
     if (d) {
       const hist = new Map((d.history || []).map(h => [h.year, h]));
       const plan = new Map((d.years || []).map(y => [y.year, y]));
-      // a purchase in the last two weeks of December starts the chart the next year
-      const first = d.acquired ? +String(d.acquired).slice(0, 4) + (String(d.acquired).slice(5) >= '12-15' ? 1 : 0) : Math.min(cur, ...[...hist.values()].filter(h => h.noi != null).map(h => h.year));
+      // First year of ownership: under 3 full months → not shown; otherwise scaled to a full year by days
+      // owned. A closed year counts as a stub only when its books start at closing (r.partial).
+      const [aY, aM, aD] = String(d.acquired || '').split('-').map(Number);
+      const fullMonths = aM ? 12 - aM + (aD === 1 ? 1 : 0) : 12;
+      const daysIn = Math.round((Date.UTC(aY, 11, 31) - Date.UTC(aY, (aM || 1) - 1, aD || 1)) / 864e5) + 1;
+      const yearDays = Math.round((Date.UTC(aY + 1, 0, 1) - Date.UTC(aY, 0, 1)) / 864e5);
+      const first = aY ? aY + (fullMonths < 3 ? 1 : 0) : Math.min(cur, ...[...hist.values()].filter(h => h.noi != null).map(h => h.year));
       for (let yr = first; yr <= cur + 1; yr++) {
         const r = yr >= cur ? plan.get(yr) : hist.get(yr);
         const ok = r && r.revenue != null && r.noi != null;
         if (yr > cur && !ok) continue;
         const basis = { 'actual+budget': 'Actual + budget', budget: 'Budget', uw: 'Underwriting', estimate: 'Estimate' };
-        const acq = String(d.acquired || ''), mo = +acq.slice(5, 7);
-        const part = yr === cur && mo > 1 && +acq.slice(0, 4) === cur ? ` · ${new Date(cur, mo - 1).toLocaleString('en-US', { month: 'short' })}–Dec` : '';
-        rows.push({ year: yr, ok, rev: ok ? +r.revenue : 0, exp: ok ? +r.opex : 0, noi: ok ? +r.noi : 0,
-          open: yr === cur, fcst: yr > cur, sub: !ok ? '' : yr > cur ? 'Forecast' : yr === cur ? (basis[r.basis] || r.basis || '') + part : (r.partial || '') });
+        const stub = ok && yr === aY && daysIn < yearDays && (yr === cur || !!r.partial), k = stub ? yearDays / daysIn : 1;
+        rows.push({ year: yr, ok, rev: ok ? r.revenue * k : 0, exp: ok ? r.opex * k : 0, noi: ok ? r.noi * k : 0,
+          stub: stub ? { days: daysIn, span: r.partial || `${new Date(aY, aM - 1).toLocaleString('en-US', { month: 'short' })} ${aD}–Dec`, noi: +r.noi } : null,
+          open: yr === cur, fcst: yr > cur, sub: !ok ? '' : yr > cur ? 'Forecast' : stub ? 'Annualized' : yr === cur ? (basis[r.basis] || r.basis || '') : '' });
       }
     } else {
       const totals = fbYearTotals[p.name] || {};
@@ -4867,11 +4872,14 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
         svg += `<path d="M${x},${y(0)} v${-up * (h - rad)} q0,${-up * rad} ${rad},${-up * rad} h${barW - 2 * rad} q${rad},0 ${rad},${up * rad} v${up * (h - rad)} z" fill="${color}"${r.fcst ? ` fill-opacity=".15" stroke="${color}" stroke-width="1" stroke-dasharray="3,2"` : r.open ? ` fill-opacity=".4" stroke="${color}" stroke-width="1"` : ''}/>`;
         if (barW >= 22) svg += `<text x="${x + barW / 2}" y="${up > 0 ? y(v) - 5 : y(v) + 12}" text-anchor="middle" font-size="${barW >= 36 ? 10.5 : barW >= 29 ? 9 : 8}" font-weight="600" fill="var(--text)">${fmt(v, 1)}</text>`;
       });
-      svg += `</g><text x="${cx}" y="${H - 18}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--text)">${r.year}${r.fcst ? '*' : ''}</text>`;
+      svg += `</g><text x="${cx}" y="${H - 18}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--text)">${r.year}${r.fcst ? '*' : r.stub ? '†' : ''}</text>`;
       if (r.sub) svg += `<text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="10" fill="var(--text-dim)">${r.sub}</text>`;
     });
     const f = rows.find(r => r.fcst);
-    const note = f ? `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">* ${f.year} is a forecast only, not actual results.</div>` : '';
+    const t = rows.find(r => r.stub);
+    const lines = [t && `† ${t.year} is annualized: ${t.stub.span} (${t.stub.days} days owned) scaled to a full year. NOI for the days owned was ${fmt(t.stub.noi, 2)}.`,
+      f && `* ${f.year} is a forecast only, not actual results.`].filter(Boolean);
+    const note = lines.length ? `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">${lines.join('<br>')}</div>` : '';
     container.innerHTML = svg + '</svg>' + note + '<div class="fb-chart-tooltip" id="fbChartTooltip"></div>';
 
     const tip = document.getElementById('fbChartTooltip');
