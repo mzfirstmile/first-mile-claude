@@ -319,3 +319,6 @@ implied cap = NOI of the 12 months BEFORE it / the same price; free rent added b
   `python3 exit_caps.py ~/fm-jobs/property-sync/work`, then `finalize.py`. It refuses a deal whose base case does not tie.
 - Closing vs current returns must be on the same basis: both after the asset management fee, same IRR timing. 61 S:
   `irr_note` and `cfad_after_amf` in `closing_uw.json`; the site then compares cash flow after the fee on both sides.
+- **NJ seller fee (Morris 2026-12-22):** projected sales of 61 S Paramus, Paramus Plaza, 340 Mt Kemble, Red Bank (exit and
+  the 2028 NVA sale) and Deforest deduct the 3.5% NJ Graduated Percent Fee on top of the model's selling cost. Closing
+  underwriting is not restated. Add it to any new NJ deal. Deforest has its own copy, "... v21 11.18 with NJ seller fee".
