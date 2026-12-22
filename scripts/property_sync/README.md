@@ -195,6 +195,12 @@ If the source stacking plan shows a suite as leased and there is no lease or ame
 
 - **61 S Paramus Suite 580 (Pronomics expansion, 4,105 SF, $44.00):** amendment not signed as of 12/22/26, but Morris says it is basically a done deal, just waiting for signature (kept as a rent note on the suite; remove it once signed). Keep it leased and contractual.
 
+## Layout check, every property, every run (Morris 2026-12-22)
+
+- `run_monthly.py pdfs` measures every printed page (cut-off boxes, cut text, text shrunk below 80%, a capital plan subtotal separated from its section, a section header left alone) and prints `LAYOUT p<n> <property>: <problem>`. The result must show `"layout_ok": true`. Fix and rerun before emailing.
+- Then look at the pages: each property's list has a different length and may need its own fix. Render the combined PDF (`pdftoppm -r 80 -png`) and open both pages of every property; do not rely on the automatic check alone.
+- Capital plan columns break between sections only (TI & leasing commissions with its subtotal, base building with its own). Project names wrap instead of being cut.
+
 ## Changing a leasing assumption (Morris 2026-12-22: the underwriting, the PDFs and the website must tie)
 
 1. Save a new version of the ongoing underwriting (never overwrite the last one; it may be open in Excel) and calculate it in Excel.

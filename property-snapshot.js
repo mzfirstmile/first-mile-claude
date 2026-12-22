@@ -311,17 +311,33 @@
       const short = p => payStatus(p).replace(/>Not paid · due /, '>Due ').replace(/>Paid \$[\d,]+ of \$[\d,]+[^<]*</, () => `>Part paid ${fmtD(p.paid)}<`);
       const pillC = p => commitPill(p).replace('>Contractual<', '>Contr.<').replace('>Speculative<', '>Spec.<').replace('>Planned<', '>Plan.<');
       const span = 2 + (hasCm ? 1 : 0);
-      const rows = [];
+      const blocks = [];   // one per section, so a section never loses its subtotal to the other column
       groups.forEach(([k, t, list]) => {
-        rows.push(`<tr><td colspan="${span + 1}" style="background:#eef2f7;font-weight:700;color:#1f3a5f">${esc(t)}</td></tr>`);
-        list.forEach(p => rows.push(`<tr><td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(p.project)}">${esc(p.project)}</td>${hasCm ? `<td style="text-align:left">${pillC(p)}</td>` : ''}<td style="text-align:left">${hasSt ? short(p) : esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`));
-        rows.push(`<tr class="k"><td colspan="${span}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Subtotal${k !== 'opex' ? cxSplit(list) : ''}</td><td>${fmtD(sum(list))}</td></tr>`);
+        const rows = []; blocks.push(rows);
+        rows.push(`<tr class="sec"><td colspan="${span + 1}" style="background:#eef2f7;font-weight:700;color:#1f3a5f">${esc(t)}</td></tr>`);
+        list.forEach(p => rows.push(`<tr><td style="white-space:normal">${esc(p.project)}</td>${hasCm ? `<td style="text-align:left">${pillC(p)}</td>` : ''}<td style="text-align:left">${hasSt ? short(p) : esc(p.timing || '')}</td><td>${fmtD(p.amount)}</td></tr>`));
+        rows.push(`<tr class="k"><td colspan="${span}" style="white-space:normal">Subtotal${k !== 'opex' ? cxSplit(list) : ''}</td><td>${fmtD(sum(list))}</td></tr>`);
       });
-      rows.push(`<tr class="k"><td colspan="${span}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Total ${esc(cp.year)}${hasCm ? cxSplit(capital) : ''}</td><td>${fmtD(totalAmt)}</td></tr>`);
-      if (hasSt) rows.push(`<tr><td colspan="${span}">Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>`);
-      const half = rows.length > 9 ? Math.ceil(rows.length / 2) : rows.length;
+      const tail = [];
+      tail.push(`<tr class="k"><td colspan="${span}" style="white-space:normal">Total ${esc(cp.year)}${hasCm ? cxSplit(capital) : ''}</td><td>${fmtD(totalAmt)}</td></tr>`);
+      if (hasSt) tail.push(`<tr><td colspan="${span}">Still to pay</td><td>${fmtD(remainingAmt)}</td></tr>`);
+      blocks[blocks.length - 1].push(...tail);
+      const nRows = blocks.reduce((a, b) => a + b.length, 0);
+      let left = blocks.flat(), right = [];
+      if (nRows > 9 && blocks.length > 1) {   // break between sections, at the most even point
+        let best = 1, bestH = Infinity;
+        for (let i = 1; i < blocks.length; i++) {
+          const h = Math.max(blocks.slice(0, i).flat().length, blocks.slice(i).flat().length);
+          if (h < bestH) { bestH = h; best = i; }
+        }
+        left = blocks.slice(0, best).flat(); right = blocks.slice(best).flat();
+      } else if (nRows > 14) {   // one long section: break between projects, never next to its header or subtotal
+        const list = groups[0][2], at = Math.min(list.length - 2, Math.ceil(nRows / 2) - 1);
+        left = blocks[0].slice(0, 1 + at);
+        right = [blocks[0][0].replace('</td>', ' (continued)</td>'), ...blocks[0].slice(1 + at)];
+      }
       const tbl = list => `<table class="ps-t ps-cx" style="flex:1;min-width:0;table-layout:fixed"><colgroup><col>${hasCm ? '<col style="width:.48in">' : ''}<col style="width:1.08in"><col style="width:.72in"></colgroup><tbody>${list.join('')}</tbody></table>`;
-      return `<div class="ps-wrap"><div style="display:flex;gap:.14in;align-items:flex-start">${tbl(rows.slice(0, half))}${half < rows.length ? tbl(rows.slice(half)) : ''}</div></div>`;
+      return `<div class="ps-wrap"><div style="display:flex;gap:.14in;align-items:flex-start">${tbl(left)}${right.length ? tbl(right) : ''}</div></div>`;
     }
     const nc = 3 + (hasCm ? 1 : 0) + (hasSt ? 1 : 0);
     return `<div class="ps-wrap"><table class="ps-t"><thead><tr><th>${esc(cp.year)} project</th>${hasCm ? '<th style="text-align:left">Commitment</th>' : ''}<th style="text-align:left">Type</th><th style="text-align:left">Timing</th>${hasSt ? '<th style="text-align:left">Status</th>' : ''}<th>Amount</th></tr></thead><tbody>
@@ -517,6 +533,16 @@
       var body=p.querySelector('.rp-body'); if(!body||!boxes.length) return;
       var over=function(){return boxes.some(function(b){return b.scrollHeight-b.clientHeight>2})||body.scrollHeight-body.clientHeight>2};
       for(var z=1;z>0.74&&over();z-=0.02) boxes.forEach(function(b){b.style.zoom=z.toFixed(2)});
+      // layout report read by run_monthly.py (every property has a different list length)
+      var bad=[], name=((p.querySelector('.rp-head h1,.rp-head h2,h1,h2')||{}).textContent||'').trim(), t=function(e){return e.textContent.trim().replace(/\\s+/g,' ').slice(0,60)};
+      boxes.forEach(function(b){ if(b.scrollHeight-b.clientHeight>2||b.scrollWidth-b.clientWidth>3) bad.push('cut off: '+t(b)); });
+      if(body.scrollHeight-body.clientHeight>2) bad.push('page overflows');
+      var fz=parseFloat(boxes[0].style.zoom||1); if(fz<0.8) bad.push('text shrunk to '+Math.round(fz*100)+'%');
+      p.querySelectorAll('table.ps-cx').forEach(function(tb){ var r=tb.rows; if(!r.length) return;
+        if(r[0].className==='k') bad.push('subtotal separated from its section: '+t(r[0]));
+        if(r[r.length-1].className==='sec') bad.push('section header alone at the bottom: '+t(r[r.length-1])); });
+      p.querySelectorAll('td,th,h3').forEach(function(e){ if(e.scrollWidth-e.clientWidth>3&&getComputedStyle(e).overflow!=='visible'&&e.clientWidth) bad.push('text cut: '+t(e)); });
+      p.setAttribute('data-layout',JSON.stringify({page:name,zoom:fz,problems:bad}));
     });
   })()</`+`script>`;
   function reportDocument(snap, meta = {}) {

@@ -19,6 +19,7 @@ import argparse
 import base64
 import datetime as dt
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -151,6 +152,24 @@ def print_pdf(query, out):
         print(f"  (compression skipped: {e})")
 
 
+def layout_check():
+    """Checks every printed page of every property (Morris 2026-12-22): each list is a different length."""
+    import html as _h
+    url = f"http://127.0.0.1:{PORT}/partner-report.html?prop=all"
+    r = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--window-size=1700,1100", "--virtual-time-budget=60000",
+                        "--dump-dom", url], capture_output=True, text=True, timeout=240)
+    pages = [json.loads(_h.unescape(x)) for x in re.findall(r'data-layout="([^"]*)"', r.stdout)]
+    want = 2 * len(PROPERTIES)
+    if len(pages) < want:
+        print(f"LAYOUT CHECK INCOMPLETE: {len(pages)} pages read, at least {want} expected")
+    n = 0
+    for i, p in enumerate(pages, 1):
+        for b in p["problems"]:
+            n += 1; print(f"LAYOUT p{i} {p['page']}: {b}")
+    print(f"layout check: {len(pages)} pages, {n} problem(s), smallest text {min([p['zoom'] for p in pages] or [0]):.0%}")
+    return len(pages) >= want and n == 0
+
+
 def cmd_pdfs(_):
     y, m = target_month()
     label = dt.date(y, m, 1).strftime("%Y-%m")
@@ -161,6 +180,7 @@ def cmd_pdfs(_):
     try:
         combined = out_dir / f"First Mile Property Snapshots {label}.pdf"
         print_pdf("all", combined); made.append(combined)
+        layout_ok = layout_check()
         for p in PROPERTIES:
             f = out_dir / f"{p['name']} snapshot {label}.pdf"
             try:
@@ -192,7 +212,7 @@ def cmd_pdfs(_):
     st[tkey(y, m)]["debt_pdf"] = debt   # None when the build failed, so an old copy is never emailed
     save_state(st)
     print(json.dumps({"combined": str(combined), "size_mb": round(combined.stat().st_size / 1e6, 2),
-                      "files": len(made), "dropbox": str(dest) if dest else None}, indent=1))
+                      "files": len(made), "layout_ok": layout_ok, "dropbox": str(dest) if dest else None}, indent=1))
 
 
 def cmd_debt(_):
