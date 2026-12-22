@@ -42,7 +42,7 @@
   .ps-s .tag{position:absolute;bottom:3px;right:4px;font-size:8.5px;font-weight:700;text-transform:uppercase;background:rgba(255,255,255,.8);color:#0e5a4c;border-radius:3px;padding:0 3px}
   /* below-grade floors: a thin band */
   .ps-floor.ps-slim{flex:none!important;min-height:0!important;height:26px}
-  .ps-slim .ps-flabel{flex-direction:row;gap:3px;font-size:10px}.ps-slim .ps-flabel small{font-size:8px}
+  .ps-slim .ps-flabel{flex-direction:row;gap:3px;font-size:9px;white-space:nowrap;word-break:normal;letter-spacing:-.02em;padding-left:0;padding-right:0}.ps-slim .ps-flabel small{font-size:8px}
   .ps-slim .ps-s{flex-direction:row!important;align-items:center;gap:8px;padding:1px 6px!important;white-space:nowrap}
   .ps-slim .ps-s .t,.ps-slim .ps-s .x,.ps-slim .ps-s .r,.ps-slim .ps-s .m{font-size:10px!important}
   .ps-slim .ps-s .t{display:block;flex-shrink:1;min-width:0;white-space:nowrap;text-overflow:ellipsis}
@@ -149,7 +149,7 @@
       h += `<div class="ps-floors${opts.compact && !twoCol && (b.floors || []).length > 8 ? ' ps-dense' : ''}">`;
       (b.floors || []).forEach(f => {
         const slim = /^(LL|B|BL|C|SC|bsmt|basement|lower|cellar|sub)\b/i.test(String(f.floor || '').trim());   // below grade: a thin band, one line per suite
-        h += `<div class="ps-floor${slim ? ' ps-slim' : ''}" style="min-height:${slim ? 0 : opts.compact ? 54 : 64}px"><div class="ps-flabel">${esc(f.floor)}${f.rsf ? `<small>${sf(f.rsf)}</small>` : ''}</div><div class="ps-suites">`;
+        h += `<div class="ps-floor${slim ? ' ps-slim' : ''}" style="min-height:${slim ? 0 : opts.compact ? 54 : 64}px"><div class="ps-flabel">${esc(f.floor)}${f.rsf && !(slim && String(f.floor).length > 3) ? `<small>${sf(f.rsf)}</small>` : ''}</div><div class="ps-suites">`;
         const n = (f.suites || []).length, minW = `min(${opts.compact ? 50 : 76}px, calc((100% - ${(n - 1) * 3}px) / ${n || 1}))`;
         (f.suites || []).forEach(s => {
           const c = bucket(s, cur), signed = s.status === 'signed';
