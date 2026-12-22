@@ -189,6 +189,12 @@ Paramount's COA and is not loaded by `sync_gl.py`; its snapshot uses Paramount's
 6. **Reserves:** name accounts so the split finds them: "TI" or "leasing" → Leasing; "repairs", "replacement", "capital" or "capex" → Repairs / capex. Taxes, insurance, security and other escrows count only in the total.
 7. **PDF:** keep the combined file under 2.9 MB; pages shrink their text to fit, so check that small print is still readable.
 
+## Unsigned deals drawn as leased (Morris 2026-12-22)
+
+The source stacking plan can show a deal as leased before it is signed. On every refresh, look for the signed lease or amendment and a rent bill for each new suite. With neither on file, ask Morris. An unsigned deal goes in as `vacant`, is listed under `pipeline`, stays out of today's occupancy and the current year-end figure, and its TI/LC lines are `speculative` in `capex_status.json`. Out-year projections may still assume it leases.
+
+- **61 S Paramus Suite 580 (Pronomics expansion, 4,105 SF):** NOT signed as of 12/22/26, although the official Q4 2026 stacking plan draws it as leased at $44.00. Keep it vacant until Morris confirms or an amendment is on file.
+
 ## 41 Flatbush (added 2026-12-22)
 
 Asset management only, like 575 Broadway: no distributions, RoE or closing underwriting. JLL keeps the
