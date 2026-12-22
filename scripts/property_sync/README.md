@@ -138,7 +138,10 @@ Signs: cash in positive, cash out negative (as in the workbooks).
      writes `next_year_cf.json` (61 S Paramus, 340 and 1700 have workbooks; 575 / Deforest use
      their UW files; the rest stay on budget). Add `free_rent` / `narrative` there by hand when
      the workbook's NOI moves for free rent (e.g. 1700 2027: Millennium $1.51M).
-   - Also in the work folder: `closing_uw.json` (underwriting at closing, per property),
+   - `pnl_history.json` (work folder): acquisition date + year-end revenue / opex / NOI for closed
+    years that are not in our GL tables, each with its source report. `finalize.py` merges them into
+    `data.history` and sets `data.acquired`; the site's bar chart and the PDF both read them.
+  - Also in the work folder: `closing_uw.json` (underwriting at closing, per property),
      `capex_status.json` (paid / not paid / expected month per capital-plan line — re-check
      against the GL, construction payment histories and the cash workbook every month),
      `free_rent.json`, `equity.json`, and `reserve_policy.json` — lender reserve deposits that

@@ -1455,7 +1455,7 @@
       <div class="fb-tabs" id="fbTabs"></div>
       <div class="fb-chart-card" id="fbChartCard" style="margin-bottom:12px;">
         <div class="fb-chart-card-title">
-          <span>Revenue / Expenses / NOI</span>
+          <span>Revenue / Expenses / NOI since acquisition</span>
           <div class="fb-chart-legend">
             <span><span class="dot" style="background:var(--green)"></span>Revenue</span>
             <span><span class="dot" style="background:#e05a4d"></span>Expenses</span>
@@ -4793,120 +4793,96 @@ SMS: +1 (866) 568-4445 — send_sms, search_sms. Confirm number + body before se
       });
     }
 
-    // Render line chart in separate card
-    fbRenderLineChart(p);
+    fbRenderBarChart(p);
   }
 
-  function fbRenderLineChart(p) {
+  // Revenue / Expenses / NOI bars, one group per year from the acquisition year to the current year.
+  // Source = the monthly forecast snapshot (same figures as the Forecast & Cash tab); fbYearTotals
+  // is the fallback when a property has no snapshot. A closed year without a report shows as such.
+  async function fbRenderBarChart(p) {
     const container = document.getElementById('fbChartBody');
     if (!container) return;
-
-    // Use year-specific CHART totals from fbYearTotals.
-    // Rules (see fbYearTotals build for details):
-    //   • Active year: blended YTD Actuals + ROY Budget (always shown)
-    //   • Historical year: actuals only — skipped if no actuals
-    //   • Planning year: skipped (no actuals possible)
-    const totals = fbYearTotals[p.name] || {};
-    const yearData = FB_YEARS
-      .map(y => {
-        const t = totals[y.year];
-        if (!t || !t.hasChartData) return null;
-        return { year: y.year, rev: t.chartRev, exp: t.chartExp, noi: t.chartNoi };
-      })
-      .filter(d => d != null);
-
-    if (yearData.length === 0) {
-      container.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);font-size:12px">No actuals on file yet for this property. Chart appears once monthly actuals start coming in.</div>`;
+    const base = bgtData[fbSelectedIdx];
+    let snap = fbSnapCache[base.id];
+    if (!snap && window.PropSnap) {
+      container.innerHTML = '';
+      try { snap = fbSnapCache[base.id] = await PropSnap.load(base.id); } catch (e) { console.warn('chart snapshot', e); }
+      if (bgtData[fbSelectedIdx] !== base) return;   // another property was opened meanwhile
+    }
+    const d = snap && snap.forecast && snap.forecast.data;
+    const cur = new Date().getFullYear();
+    let rows = [];
+    if (d) {
+      const hist = new Map((d.history || []).map(h => [h.year, h]));
+      const now = (d.years || []).find(y => y.year === cur);
+      // a purchase in the last two weeks of December starts the chart the next year
+      const first = d.acquired ? +String(d.acquired).slice(0, 4) + (String(d.acquired).slice(5) >= '12-15' ? 1 : 0) : Math.min(cur, ...[...hist.values()].filter(h => h.noi != null).map(h => h.year));
+      for (let yr = first; yr <= cur; yr++) {
+        const r = yr === cur ? now : hist.get(yr);
+        const ok = r && r.revenue != null && r.noi != null;
+        const basis = { 'actual+budget': 'Actual + budget', budget: 'Budget', uw: 'Underwriting', estimate: 'Estimate' };
+        const acq = String(d.acquired || ''), mo = +acq.slice(5, 7);
+        const part = yr === cur && mo > 1 && +acq.slice(0, 4) === cur ? ` · ${new Date(cur, mo - 1).toLocaleString('en-US', { month: 'short' })}–Dec` : '';
+        rows.push({ year: yr, ok, rev: ok ? +r.revenue : 0, exp: ok ? +r.opex : 0, noi: ok ? +r.noi : 0,
+          open: yr === cur, sub: !ok ? '' : yr === cur ? (basis[r.basis] || r.basis || '') + part : (r.partial || '') });
+      }
+    } else {
+      const totals = fbYearTotals[p.name] || {};
+      rows = FB_YEARS.map(y => ({ y: y.year, t: totals[y.year] })).filter(o => o.t && o.t.hasChartData && o.y <= cur)
+        .sort((x, z) => x.y - z.y)
+        .map(o => ({ year: o.y, ok: true, rev: o.t.chartRev, exp: o.t.chartExp, noi: o.t.chartNoi, open: o.y === cur, sub: '' }));
+    }
+    if (!rows.some(r => r.ok)) {
+      container.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:180px;color:var(--text-dim);font-size:12px">No financials on file yet for this property.</div>`;
       return;
     }
 
-    const rect = container.getBoundingClientRect();
-    const W = Math.max(rect.width || 400, 300);
-    const H = Math.max(rect.height || 200, 180);
-    const pad = { top: 22, right: 16, bottom: 28, left: 65 };
-    const plotW = W - pad.left - pad.right;
-    const plotH = H - pad.top - pad.bottom;
+    const W = Math.max(container.getBoundingClientRect().width || 600, 300), H = 220;
+    const pad = { top: 20, right: 8, bottom: 36, left: 52 };
+    const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
+    const vals = rows.filter(r => r.ok).flatMap(r => [r.rev, r.exp, r.noi]);
+    const top = Math.max(...vals, 1), low = Math.min(...vals, 0);
+    const mag = Math.pow(10, Math.floor(Math.log10((top - low) / 3)));
+    const step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => (top - low) / k <= 4);
+    const maxV = Math.ceil(top / step) * step, minV = Math.floor(low / step) * step;
+    const y = v => pad.top + (maxV - v) / (maxV - minV) * plotH;
+    const fmt = (v, dp) => { const n = Math.abs(v), s = v < 0 ? '-' : ''; return n >= 1e6 ? `${s}$${(n / 1e6).toFixed(dp)}M` : n >= 1e3 ? `${s}$${Math.round(n / 1e3)}K` : `${s}$${Math.round(n)}`; };
+    const series = [['rev', '#1a9a6b', 'Revenue'], ['exp', '#e05a4d', 'Expenses'], ['noi', '#00b0d4', 'NOI']];
+    const slot = plotW / rows.length, gap = 2;
+    const barW = Math.min(44, (slot * 0.9 - 2 * gap) / 3), groupW = barW * 3 + gap * 2;
 
-    const allVals = yearData.flatMap(d => [d.rev, d.exp, d.noi]);
-    const maxV = Math.max(...allVals, 1);
-    const minV = Math.min(...allVals, 0);
-    const range = maxV - minV || 1;
-
-    const xDenom = Math.max(yearData.length - 1, 1);
-    const x = (i) => pad.left + (i / xDenom) * plotW;
-    const y = (v) => pad.top + plotH - ((v - minV) / range) * plotH;
-
-    const lines = [
-      { key: 'rev', color: '#1a9a6b', label: 'Revenue' },
-      { key: 'exp', color: '#e05a4d', label: 'Expenses' },
-      { key: 'noi', color: '#00b0d4', label: 'NOI' },
-    ];
-
-    // Build SVG
-    let svg = `<svg width="${W}" height="${H}" style="width:100%;height:100%">`;
-
-    // Horizontal grid lines (3 lines)
-    for (let i = 0; i <= 2; i++) {
-      const gy = pad.top + (plotH / 2) * i;
-      const gv = maxV - (range / 2) * i;
-      svg += `<line x1="${pad.left}" y1="${gy}" x2="${W - pad.right}" y2="${gy}" stroke="var(--border)" stroke-width="1" stroke-dasharray="4,3"/>`;
-      const gvLabel = Math.abs(gv) >= 1000000 ? '$' + (gv / 1000000).toFixed(1) + 'M' : '$' + (gv / 1000).toFixed(0) + 'k';
-      svg += `<text x="${pad.left - 8}" y="${gy + 3}" text-anchor="end" font-size="9" fill="var(--text-dim)">${gvLabel}</text>`;
+    let svg = `<svg width="${W}" height="${H}" role="img" aria-label="Revenue, expenses and NOI by year since acquisition" style="display:block">`;
+    for (let v = minV; v <= maxV + step / 2; v += step) {
+      svg += `<line x1="${pad.left}" y1="${y(v)}" x2="${W - pad.right}" y2="${y(v)}" stroke="var(--border)" stroke-width="1"/>`;
+      svg += `<text x="${pad.left - 8}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="var(--text-dim)">${Math.abs(v) < step / 2 ? '$0' : fmt(v, step < 1e6 || step % 1e6 ? 1 : 0)}</text>`;
     }
-
-    // X-axis labels
-    yearData.forEach((d, i) => {
-      svg += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-dim)">${d.year}</text>`;
-    });
-
-    // Lines + dots
-    lines.forEach(line => {
-      const pts = yearData.map((d, i) => `${x(i)},${y(d[line.key])}`);
-      svg += `<polyline points="${pts.join(' ')}" fill="none" stroke="${line.color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
-      // Area fill
-      svg += `<polygon points="${x(0)},${y(yearData[0][line.key])} ${pts.join(' ')} ${x(yearData.length-1)},${pad.top + plotH}" fill="${line.color}" opacity="0.06"/>`;
-      yearData.forEach((d, i) => {
-        svg += `<circle cx="${x(i)}" cy="${y(d[line.key])}" r="4" fill="${line.color}" stroke="#fff" stroke-width="2"/>`;
-        // Value label on dot
-        const dotVal = d[line.key];
-        const dotLabel = Math.abs(dotVal) >= 1000000 ? '$' + (dotVal / 1000000).toFixed(2) + 'M' : '$' + (dotVal / 1000).toFixed(0) + 'k';
-        svg += `<text x="${x(i)}" y="${y(d[line.key]) - 8}" text-anchor="middle" font-size="9" font-weight="600" fill="${line.color}">${dotLabel}</text>`;
+    rows.forEach((r, i) => {
+      const cx = pad.left + slot * (i + 0.5);
+      svg += `<g class="fb-chart-hover" data-idx="${i}"><rect x="${cx - slot / 2}" y="${pad.top}" width="${slot}" height="${plotH}" fill="transparent"/>`;
+      if (!r.ok) svg += `<text x="${cx}" y="${y(0) - 10}" text-anchor="middle" font-size="11" fill="var(--text-dim)">No report</text>`;
+      else series.forEach(([k, color], j) => {
+        const v = r[k], x = cx - groupW / 2 + j * (barW + gap), h = Math.abs(y(v) - y(0)), rad = Math.min(4, h, barW / 2), up = v >= 0 ? 1 : -1;
+        svg += `<path d="M${x},${y(0)} v${-up * (h - rad)} q0,${-up * rad} ${rad},${-up * rad} h${barW - 2 * rad} q${rad},0 ${rad},${up * rad} v${up * (h - rad)} z" fill="${color}"${r.open ? ` fill-opacity=".4" stroke="${color}" stroke-width="1"` : ''}/>`;
+        if (barW >= 26) svg += `<text x="${x + barW / 2}" y="${up > 0 ? y(v) - 5 : y(v) + 12}" text-anchor="middle" font-size="${barW >= 36 ? 10.5 : 9}" font-weight="600" fill="var(--text)">${fmt(v, 1)}</text>`;
       });
+      svg += `</g><text x="${cx}" y="${H - 18}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--text)">${r.year}</text>`;
+      if (r.sub) svg += `<text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="10" fill="var(--text-dim)">${r.sub}</text>`;
     });
+    container.innerHTML = svg + '</svg><div class="fb-chart-tooltip" id="fbChartTooltip"></div>';
 
-    // Invisible hover zones for tooltips
-    yearData.forEach((d, i) => {
-      const zoneW = plotW / yearData.length;
-      svg += `<rect x="${x(i) - zoneW/2}" y="${pad.top}" width="${zoneW}" height="${plotH}" fill="transparent" class="fb-chart-hover" data-idx="${i}"/>`;
-    });
-
-    svg += '</svg>';
-
-    // Tooltip div
-    svg += '<div class="fb-chart-tooltip" id="fbChartTooltip"></div>';
-
-    container.innerHTML = svg;
-
-    // Add hover interactions
-    const tooltip = document.getElementById('fbChartTooltip');
-    container.querySelectorAll('.fb-chart-hover').forEach(zone => {
-      zone.addEventListener('mouseenter', (e) => {
-        const idx = parseInt(zone.dataset.idx);
-        const d = yearData[idx];
-        tooltip.innerHTML = `
-          <div class="tt-year">${d.year}</div>
-          <div class="tt-row"><span class="tt-dot" style="background:#1a9a6b"></span>Revenue: <b>$${d.rev.toLocaleString(undefined,{maximumFractionDigits:0})}</b></div>
-          <div class="tt-row"><span class="tt-dot" style="background:#e05a4d"></span>Expenses: <b>$${d.exp.toLocaleString(undefined,{maximumFractionDigits:0})}</b></div>
-          <div class="tt-row"><span class="tt-dot" style="background:#00b0d4"></span>NOI: <b>$${d.noi.toLocaleString(undefined,{maximumFractionDigits:0})}</b></div>
-        `;
-        tooltip.style.opacity = '1';
-        const cx = x(idx);
-        tooltip.style.left = (cx + 10) + 'px';
-        tooltip.style.top = '0px';
+    const tip = document.getElementById('fbChartTooltip');
+    container.querySelectorAll('.fb-chart-hover').forEach(g => {
+      g.addEventListener('mouseenter', () => {
+        const i = +g.dataset.idx, r = rows[i];
+        tip.innerHTML = `<div class="tt-year">${r.year}${r.sub ? ' · ' + r.sub : ''}</div>` + (r.ok
+          ? series.map(([k, c, l]) => `<div class="tt-row"><span class="tt-dot" style="background:${c}"></span>${l}: <b>$${Math.round(r[k]).toLocaleString()}</b></div>`).join('')
+          : '<div class="tt-row">No year-end report on file</div>');
+        tip.style.opacity = '1';
+        const right = pad.left + slot * (i + 0.5) + groupW / 2 + 8;
+        tip.style.left = Math.max(0, right + tip.offsetWidth > W ? right - groupW - 16 - tip.offsetWidth : right) + 'px';
+        tip.style.top = '0px';
       });
-      zone.addEventListener('mouseleave', () => {
-        tooltip.style.opacity = '0';
-      });
+      g.addEventListener('mouseleave', () => { tip.style.opacity = '0'; });
     });
   }
 

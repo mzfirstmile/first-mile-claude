@@ -174,7 +174,7 @@
     const cell = (c, v, fmt = fmtK) => `<td class="${c._hist ? 'hist' : ''}${num(v) < 0 ? ' neg' : ''}">${fmt(v)}</td>`;
     const row = (label, key, cls = '', fmt = fmtK, sign = 1) =>
       `<tr class="${cls}"><td>${label}</td>${cols.map(c => cell(c, c[key] == null ? null : sign * c[key], fmt)).join('')}</tr>`;
-    const head = `<thead><tr><th>$ thousands</th>${cols.map(c => `<th class="${c._hist ? 'hist' : ''}">${c.year}${c.year === cur ? '' : ''}<span class="b">${BASIS[c.basis] || esc(c.basis || '')}${c.year === cur && c.actual_months && c.actual_months.length ? ' (' + c.actual_months.length + ' mo)' : ''}</span></th>`).join('')}</tr></thead>`;
+    const head = `<thead><tr><th>$ thousands</th>${cols.map(c => `<th class="${c._hist ? 'hist' : ''}">${c.year}${c.year === cur ? '' : ''}<span class="b">${BASIS[c.basis] || esc(c.basis || '')}${c.partial ? ' ' + esc(c.partial) : ''}${c.year === cur && c.actual_months && c.actual_months.length ? ' (' + c.actual_months.length + ' mo)' : ''}</span></th>`).join('')}</tr></thead>`;
     const uo = d.uw_original, uy = (uo && uo.years) || {};
     const uwRows = () => !uo ? '' : [['Underwritten NOI at closing (variance)', 'noi', c => c.noi], ['Underwritten cash flow after debt (variance)', 'cfad', c => c.cash_flow_after_debt]]
       .map(([label, k, cur]) => `<tr class="uw"><td>${label}</td>${cols.map(c => {

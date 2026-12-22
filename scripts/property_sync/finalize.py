@@ -118,7 +118,7 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
             y["roe"] = round((y["distribution"] - (y.get("distribution_capital") or 0) - (y.get("amf") or 0)) / amt, 4)
 
 
-def fix_forecast(d, dist, fr_map=None, eq_map=None):
+def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
     pid, data = d["property_id"], d["data"]
     cur = dt.date.today().year
     years = sorted({y["year"] for y in data["years"]} | set(range(cur - 6, cur)))
@@ -164,6 +164,8 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None):
         row = {"year": y}
         if g.get("revenue") and g.get("basis") == "actual":
             row.update(revenue=round(g["revenue"], 2), opex=round(g["opex"], 2), noi=round(g["noi"], 2))
+        elif str(y) in ((pnl or {}).get("years") or {}):   # closed year not in our GL tables: year-end report totals
+            row.update(pnl["years"][str(y)])
         if pid not in NO_DISTRIBUTIONS and y in dh:
             row.update(distributed=dh[y].get("distributed"), amf=dh[y].get("amf"), capital=dh[y].get("capital"),
                        distribution_source=dh[y].get("source"), distribution_confidence=dh[y].get("confidence"))
@@ -172,6 +174,8 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None):
     if not hist and data.get("history_file"):   # books kept outside our GL tables (41 Flatbush: JLL packages)
         hist = [dict(h) for h in data["history_file"]]
     data["history"] = hist
+    if (pnl or {}).get("acquired"):   # the site's bar chart starts at this year
+        data["acquired"] = pnl["acquired"]
     if pid in NO_DISTRIBUTIONS:
         for y in data["years"]:
             y.pop("distribution", None)
@@ -276,9 +280,11 @@ def main():
     uw_map = json.loads((d / "closing_uw.json").read_text()) if (d / "closing_uw.json").exists() else {}
     # capex_status.json {pid: [{project, status, paid, paid_dates, remaining, expected_pay}]}
     cx_map = json.loads((d / "capex_status.json").read_text()) if (d / "capex_status.json").exists() else {}
+    # pnl_history.json {pid: {acquired, years: {year: {revenue, opex, noi, pnl_source, partial?}}}}
+    pnl_map = json.loads((d / "pnl_history.json").read_text()) if (d / "pnl_history.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json"):
             continue
         snap = json.loads(f.read_text())
         if not isinstance(snap, dict):   # helper lists such as debt_senior.json
@@ -286,7 +292,7 @@ def main():
         if snap.get("kind") == "stacking":
             fix_stacking(snap)
         elif snap.get("kind") == "forecast":
-            warns += fix_forecast(snap, dist, fr_map, eq_map)
+            warns += fix_forecast(snap, dist, fr_map, eq_map, pnl_map.get(snap["property_id"]))
             apply_uw_and_capex(snap, uw_map.get(snap["property_id"]), cx_map.get(snap["property_id"]))
             if snap["property_id"] in RESERVE_POLICY:
                 for m in apply_reserve_policy(snap, d, RESERVE_POLICY[snap["property_id"]]):
