@@ -12,7 +12,7 @@
   python3 run_monthly.py done [--note "…"]    # mark the month finished, log property_sync_runs
 
 Schedule: the 15th (first pass) and the 20th (recheck — only properties whose prior month
-wasn't closed on the 15th are re-synced; the PDF goes out once, after the last pass that ran).
+wasn't closed on the 15th are re-synced). If a month still isn't closed, nothing is sent until Morris says so.
 State: ~/fm-jobs/property-sync/state.json.
 """
 import argparse
@@ -240,10 +240,13 @@ def cmd_email(a):
     if a.partners and not partners:
         print("partners_approved is not set — sending to Morris only")
     month = dt.date(y, m, 1).strftime("%B %Y")
-    status = s.get("status_by_property", {})
-    rows = "".join(f"<tr><td>{n}</td><td>{'closed' if v['closed'] else 'not closed yet'}</td>"
-                   f"<td>{dt.date(y, v['closed_through'], 1).strftime('%b') if v['closed_through'] else '—'}</td></tr>"
-                   for n, v in status.items())
+    # Never send on an unclosed month without asking Morris first (2026-12-22). preflight emails him the question;
+    # --ignore-open only after he answers "go ahead".
+    still_open = [p["name"] for p in SYNCED if m not in closed_months(p["id"], y)]
+    if still_open and not a.ignore_open:
+        print(f"NOT SENT: {month} books are not closed for {', '.join(still_open)}. Ask Morris first (`preflight` emails him); "
+              "use --ignore-open only if he says to go ahead.")
+        sys.exit(2)
     intro = (f"<p>Attached {'are the monthly property snapshot and the debt snapshot' if debt else 'is the monthly property snapshot'} for {month}.</p>"
              "<p><b>Page 1, portfolio summary:</b></p><ul>"
              "<li>Projected IRR and equity multiple for each property, next to the original underwriting at closing</li>"
@@ -260,8 +263,6 @@ def cmd_email(a):
         intro += "<p><b>The debt snapshot is missing this month</b> because the PDF did not build.</p>"
     if not partners:
         intro = ("<p><b>Review copy — this went to Morris only.</b> Reply to approve sending it to the partners.</p>" + intro)
-    if rows and not partners:  # books-through table is for Morris's review copy only
-        intro += f'<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px"><tr><th>Property</th><th>{dt.date(y, m, 1):%B} books</th><th>Actuals through</th></tr>{rows}</table>'
     intro += f'<p>The same view is on the portal: <a href="https://admin.firstmilecap.com/#financials">Property Financials</a>.</p>'
     files = [combined] + ([debt] if debt else [])
     for f in files:   # send-email adds large files one request at a time; each one still has to fit in a request
@@ -350,7 +351,7 @@ def main():
     sub.add_parser("pdfs")
     sub.add_parser("debt")
     pf = sub.add_parser("preflight"); pf.add_argument("--no-email", action="store_true"); pf.add_argument("--ignore", action="store_true")
-    e = sub.add_parser("email"); e.add_argument("--partners", action="store_true"); e.add_argument("--approved", action="store_true")
+    e = sub.add_parser("email"); e.add_argument("--partners", action="store_true"); e.add_argument("--approved", action="store_true"); e.add_argument("--ignore-open", action="store_true")
     d = sub.add_parser("done"); d.add_argument("--note", default="")
     a = ap.parse_args()
     {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "debt": cmd_debt, "email": cmd_email, "done": cmd_done}[a.cmd](a)

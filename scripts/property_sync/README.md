@@ -161,9 +161,10 @@ Signs: cash in positive, cash out negative (as in the workbooks).
 6. `python3 run_monthly.py email --partners` — goes to Morris, Ricky, Toby and Stanley
    only once `partners_approved: true` is in `~/fm-jobs/property-sync/state.json`
    (set it only on Morris's say-so); until then Morris gets a review copy.
-   On the 15th, send only if every property is closed; otherwise wait for the 20th and send
-   then whatever is closed (Morris's review copy lists each property's closed-through month;
-   the partner email does not).
+   Send only when last month is closed for every property with Yardi books, on the 15th and on
+   the 20th alike (Morris 2026-12-22). If one isn't, ask him first: `preflight` emails him the
+   question and `email` refuses to send (exit 2) until he says go ahead (`--ignore-open`).
+   The email itself no longer lists closed-through months.
 6. `python3 run_monthly.py done --note "…"`.
 
 Gotchas: 575 Broadway files monthly "Work Papers" (a trial balance), not a P&L — its actuals
