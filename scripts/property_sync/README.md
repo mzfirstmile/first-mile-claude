@@ -204,4 +204,4 @@ Morris's approval (`partners_approved`).
 - **Yen notes:** the amount due is shown in yen first, then in USD at the day's ECB rate. "Who the yen lenders are"
   is built from `iw_investors` (contact_name, country) and the positions; edit those records, not the PDF.
 - `maturity_note` on a senior loan prints beside its maturity date and as a `*` footnote on page 1. Use it when
-  the documents disagree, and clear it once the signed note is on file (132-40 Metro, Dec 2026 refinance).
+  the documents disagree, and clear it once the signed note is on file.
