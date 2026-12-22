@@ -171,6 +171,7 @@ Signs: cash in positive, cash out negative (as in the workbooks).
    Send only when last month is closed for every property with Yardi books, on every run (Morris 2026-12-22). If one isn't, ask him first: `preflight` emails him the
    question and `email` refuses to send (exit 2) until he says go ahead (`--ignore-open`).
    The email itself no longer lists closed-through months.
+   It also refuses until the lease questions are answered ("Ask Morris before emailing").
 6. `python3 run_monthly.py done --note "…"`.
 
 Gotchas: 575 Broadway files monthly "Work Papers" (a trial balance), not a P&L — its actuals
@@ -200,6 +201,28 @@ If the source stacking plan shows a suite as leased and there is no lease or ame
 - `run_monthly.py pdfs` measures every printed page (cut-off boxes, cut text, text shrunk below 80%, a capital plan subtotal separated from its section, a section header left alone) and prints `LAYOUT p<n> <property>: <problem>`. The result must show `"layout_ok": true`. Fix and rerun before emailing.
 - Then look at the pages: each property's list has a different length and may need its own fix. Render the combined PDF (`pdftoppm -r 80 -png`) and open both pages of every property; do not rely on the automatic check alone.
 - Capital plan columns break between sections only (TI & leasing commissions with its subtotal, base building with its own). Project names wrap instead of being cut.
+
+## Recovery and commission check, every property, every month (Morris 2026-12-22)
+
+- **Recoveries:** build them lease by lease: base year (or NNN), the lease's own share and building size, each cost
+  category measured over its own base and floored at zero, and any free-rent period that also waives additional rent.
+  Compare with the last CAM reconciliation. Never scale them to match a budget line. (61 S Paramus' 2027 budget carried
+  $1.46M: one tenant at its full share with no base year, on top of a line covering all tenants. 2025 actual: $0.71M.)
+- **Commissions:** carry the full fee (signed commission agreement, else the budget's rate x rent over the paid months) and
+  its payment dates; the second part is often due when free rent ends. Check that a second half is not dropped.
+- The ongoing underwriting (new version), the website and both PDFs change together, then tie them out.
+- 61 S Paramus: the `Recoveries` tab of UW v7+ holds the calculation. Update its base amounts from each new reconciliation.
+
+## Ask Morris before emailing (Morris 2026-12-22)
+
+`python3 run_monthly.py questions` lists leases ending within 12 months and the month's open questions. `email` refuses to
+send until the review is recorded and every question has an answer (`--ignore-open` does not skip this).
+
+- Ask whether a deal is being signed, whether one has probably been reached on a lease near expiration, and the final rent,
+  term, free rent, TI and commission. Check the lease files and his earlier answers first.
+- `questions --add "Property|question|what the forecast assumes now"` · `questions --reviewed "<what is settled and why>" --send`
+  (emails Morris only; reminder every 5 days) · `questions --answer N "<his words>"` (mz@ only, never your own answer).
+- Apply each answer in the underwriting, the website and the PDFs before sending.
 
 ## Changing a leasing assumption (Morris 2026-12-22: the underwriting, the PDFs and the website must tie)
 

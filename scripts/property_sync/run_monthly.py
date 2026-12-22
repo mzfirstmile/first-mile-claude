@@ -269,6 +269,11 @@ def cmd_email(a):
         print(f"NOT SENT: {month} books are not closed for {', '.join(still_open)}. Ask Morris first (`preflight` emails him); "
               "use --ignore-open only if he says to go ahead.")
         sys.exit(2)
+    # Lease and assumption questions are asked before anything goes out, every month (Morris 2026-12-22)
+    hold = question_holds(s)
+    if hold:
+        print("NOT SENT: " + hold + " See README, 'Ask Morris before emailing'.")
+        sys.exit(2)
     intro = (f"<p>Attached {'are the monthly property snapshot and the debt snapshot' if debt else 'is the monthly property snapshot'} for {month}.</p>"
              "<p><b>Page 1, portfolio summary:</b></p><ul>"
              "<li>Projected IRR and equity multiple for each property, next to the original underwriting at closing</li>"
@@ -294,6 +299,72 @@ def cmd_email(a):
     s["emailed"] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "to": "partners" if partners else "morris"}
     save_state(st)
     print(out)
+
+
+def near_expiry(months=12):
+    """Leased suites whose lease ends within `months`: each needs a renewal answer from Morris, or a stated reason it is settled."""
+    end = (dt.date.today() + dt.timedelta(days=int(months * 30.5))).isoformat()
+    names = {p["id"]: p["name"] for p in PROPERTIES}
+    out = []
+    for r in sql("select distinct on (property_id) property_id, data from property_snapshots where kind='stacking' order by property_id, as_of desc"):
+        for b in r["data"].get("buildings") or []:
+            for fl in b.get("floors") or []:
+                for u in fl.get("suites") or []:
+                    x = str(u.get("lease_exp") or "")
+                    if u.get("status") != "vacant" and x and x[:10] <= end:
+                        out.append({"property": names.get(r["property_id"], r["property_id"]), "suite": str(u.get("suite")),
+                                    "tenant": u.get("tenant"), "sf": u.get("sf"), "exp": x[:10], "note": u.get("exp_note") or u.get("rent_note")})
+    return sorted(out, key=lambda x: x["exp"])
+
+
+def question_holds(s):
+    q = s.get("questions") or {}
+    if not q.get("reviewed_at"):
+        return "the lease / assumption review has not been done this month (`questions`)."
+    n = [str(x["n"]) for x in q.get("items", []) if not x.get("answer")]
+    if n:
+        return f"{len(n)} question(s) to Morris still unanswered (no. {', '.join(n)})."
+    return ""
+
+
+def cmd_questions(a):
+    """Lists near-term expirations; records, emails and closes the questions Morris must answer before the email."""
+    y, m = target_month()
+    st = load_state(); s = st.setdefault(tkey(y, m), {}); q = s.setdefault("questions", {"items": []})
+    if a.add:
+        prop, text, assumed = (a.add.split("|") + ["", ""])[:3]
+        if not text.strip():
+            sys.exit('use --add "Property|question|what the forecast assumes now"')
+        q["items"].append({"n": len(q["items"]) + 1, "property": prop.strip(), "q": text.strip(), "assumed": assumed.strip()})
+    if a.answer:
+        n, text = a.answer
+        it = next((x for x in q["items"] if x["n"] == int(n)), None)
+        if not it or not text.strip():
+            sys.exit("no such question, or empty answer")
+        it.update(answer=text.strip(), answered_at=dt.datetime.now().isoformat(timespec="seconds"))
+    if a.reviewed:   # says which near-term expirations are settled and why
+        q["reviewed_at"] = dt.datetime.now().isoformat(timespec="seconds"); q["review_note"] = a.reviewed
+    openq = [x for x in q["items"] if not x.get("answer")]
+    if a.send and openq:
+        last = q.get("asked_at")
+        new = any(not x.get("asked") for x in openq)
+        if new or not last or dt.datetime.now() - dt.datetime.fromisoformat(last) >= dt.timedelta(days=5, hours=-2):
+            import html as _h
+            rows = "".join(f"<tr><td>{x['n']}</td><td>{_h.escape(x['property'])}</td><td>{_h.escape(x['q'])}</td><td>{_h.escape(x['assumed'])}</td></tr>" for x in openq)
+            send_email(MORRIS, f"Property audit — lease questions before the {dt.date(y, m, 1):%B %Y} snapshots",
+                       "<p>Before I send this month's snapshots, please answer these. Reply with the number and the answer. Nothing goes out until they are answered.</p>"
+                       '<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px"><tr><th>#</th><th>Property</th><th>Question</th><th>What the forecast assumes now</th></tr>'
+                       + rows + "</table>" + SIGNATURE)
+            for x in openq: x["asked"] = True
+            q["asked_at"] = dt.datetime.now().isoformat(timespec="seconds"); print("emailed Morris", len(openq), "question(s)")
+        else:
+            print(f"already asked on {last[:10]}; no new email")
+    save_state(st)
+    print("Leases ending within 12 months:")
+    for x in near_expiry():
+        print(f"  {x['exp']}  {x['property']} {x['suite']} {x['tenant']} {x['sf']} SF  {x['note'] or ''}")
+    print(json.dumps(q, indent=1)); print("HOLD: " + question_holds(s) if question_holds(s) else "CLEAR to email")
+    sys.exit(2 if question_holds(s) else 0)
 
 
 def cmd_done(a):
@@ -382,9 +453,10 @@ def main():
     sub.add_parser("debt")
     pf = sub.add_parser("preflight"); pf.add_argument("--no-email", action="store_true"); pf.add_argument("--ignore", action="store_true")
     e = sub.add_parser("email"); e.add_argument("--partners", action="store_true"); e.add_argument("--approved", action="store_true"); e.add_argument("--ignore-open", action="store_true")
+    qu = sub.add_parser("questions"); qu.add_argument("--add"); qu.add_argument("--answer", nargs=2, metavar=("N", "TEXT")); qu.add_argument("--reviewed"); qu.add_argument("--send", action="store_true")
     d = sub.add_parser("done"); d.add_argument("--note", default="")
     a = ap.parse_args()
-    {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "debt": cmd_debt, "email": cmd_email, "done": cmd_done}[a.cmd](a)
+    {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "debt": cmd_debt, "questions": cmd_questions, "email": cmd_email, "done": cmd_done}[a.cmd](a)
 
 
 if __name__ == "__main__":
