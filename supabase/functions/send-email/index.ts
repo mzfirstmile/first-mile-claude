@@ -47,6 +47,29 @@ async function getGraphToken(): Promise<string> {
   return data.access_token;
 }
 
+// Graph rejects any single request over ~4 MB, so large attachment sets can't go through /sendMail.
+// Above this (base64 characters) the message is built as a draft, files are added one request at a time, then sent.
+const SENDMAIL_MAX_ATTACHMENT_CHARS = 3_900_000;
+
+async function sendViaDraft(sender: string, token: string, message: any) {
+  const { attachments, ...rest } = message;
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const call = async (url: string, step: string, body?: unknown) => {
+    const res = await fetch(url, { method: "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (!res.ok) throw new Error(`Graph ${step} error: ${res.status} ${await res.text()}`);
+    return res;
+  };
+  const draft = await (await call(`${graphUser(sender)}/messages`, "draft", rest)).json();
+  const draftUrl = `${graphUser(sender)}/messages/${draft.id}`;
+  try {
+    for (const a of attachments) await call(`${draftUrl}/attachments`, `attachment (${a.name})`, a);
+    await call(`${draftUrl}/send`, "send");
+  } catch (e) {
+    await fetch(draftUrl, { method: "DELETE", headers }).catch(() => {});   // don't leave a half-built draft behind
+    throw e;
+  }
+}
+
 serve(async (req: Request) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
@@ -186,18 +209,23 @@ serve(async (req: Request) => {
       }));
     }
 
-    const graphRes = await fetch(`${graphUser(sender)}/sendMail`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ message, saveToSentItems: true }),
-    });
-
-    if (!graphRes.ok) {
-      const err = await graphRes.text();
-      throw new Error(`Graph API error: ${graphRes.status} ${err}`);
+    const attachmentChars = (message.attachments || []).reduce((n: number, a: any) => n + (a.contentBytes || "").length, 0);
+    if (attachmentChars > SENDMAIL_MAX_ATTACHMENT_CHARS) {
+      await sendViaDraft(sender, token, message);
+    } else {
+      const graphRes = await fetch(`${graphUser(sender)}/sendMail`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ message, saveToSentItems: true }),
+      });
+  
+      if (!graphRes.ok) {
+        const err = await graphRes.text();
+        throw new Error(`Graph API error: ${graphRes.status} ${err}`);
+      }
     }
 
     // Log to Supabase

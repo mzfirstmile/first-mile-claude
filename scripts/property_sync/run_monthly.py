@@ -187,8 +187,7 @@ def cmd_pdfs(_):
         print("exec folder copy failed:", e)
     debt = cmd_debt(None)   # Debt Snapshot PDF → 10. Property…/Debt Snapshots (Morris 2026-12-22)
     st = load_state(); st.setdefault(tkey(y, m), {})["pdfs"] = [str(f) for f in made]
-    if debt:
-        st[tkey(y, m)]["debt_pdf"] = debt
+    st[tkey(y, m)]["debt_pdf"] = debt   # None when the build failed, so an old copy is never emailed
     save_state(st)
     print(json.dumps({"combined": str(combined), "size_mb": round(combined.stat().st_size / 1e6, 2),
                       "files": len(made), "dropbox": str(dest) if dest else None}, indent=1))
@@ -233,6 +232,9 @@ def cmd_email(a):
     if not pdfs:
         sys.exit("run `pdfs` first")
     combined = pdfs[0]
+    debt = Path(s["debt_pdf"]) if s.get("debt_pdf") and Path(s["debt_pdf"]).exists() else None   # goes out with the snapshots (Morris 2026-12-22)
+    if not debt:
+        print("WARNING: no Debt Snapshot for this month — run `debt` / `pdfs`; emailing without it")
     # --approved = Morris approved THIS send in chat; it does not set the standing flag
     partners = a.partners and (st.get("partners_approved") or a.approved)
     if a.partners and not partners:
@@ -242,7 +244,7 @@ def cmd_email(a):
     rows = "".join(f"<tr><td>{n}</td><td>{'closed' if v['closed'] else 'not closed yet'}</td>"
                    f"<td>{dt.date(y, v['closed_through'], 1).strftime('%b') if v['closed_through'] else '—'}</td></tr>"
                    for n, v in status.items())
-    intro = (f"<p>Attached is the monthly property snapshot for {month}.</p>"
+    intro = (f"<p>Attached {'are the monthly property snapshot and the debt snapshot' if debt else 'is the monthly property snapshot'} for {month}.</p>"
              "<p><b>Page 1, portfolio summary:</b></p><ul>"
              "<li>Projected IRR and equity multiple for each property, next to the original underwriting at closing</li>"
              "<li>Current- and next-year NOI, and next-year cash after debt service and capital</li>"
@@ -251,15 +253,21 @@ def cmd_email(a):
              "<p>Each property then has two 11×17 pages: the stacking plan with current base rents, year-end occupancy, "
              "cash and reserves; and the annual cash flow with prior years' distributions, the 5-year NOI forecast and "
              "the capital plan with paid / unpaid status.</p>")
+    if debt:
+        intro += ("<p><b>Debt snapshot (separate PDF):</b> every senior mortgage and investor loan, with balances, rates, maturities, "
+                  "coverage and key terms. Yen loans show the yen due and today's US dollar equivalent.</p>")
+    elif not partners:
+        intro += "<p><b>The debt snapshot is missing this month</b> because the PDF did not build.</p>"
     if not partners:
         intro = ("<p><b>Review copy — this went to Morris only.</b> Reply to approve sending it to the partners.</p>" + intro)
     if rows and not partners:  # books-through table is for Morris's review copy only
         intro += f'<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px"><tr><th>Property</th><th>{dt.date(y, m, 1):%B} books</th><th>Actuals through</th></tr>{rows}</table>'
     intro += f'<p>The same view is on the portal: <a href="https://admin.firstmilecap.com/#financials">Property Financials</a>.</p>'
-    total = sum(f.stat().st_size for f in [combined])
-    if total > 2.9e6:
-        raise SystemExit(f"combined PDF is {total/1e6:.1f} MB — too large for one Graph request; send per property")
-    out = send_email(PARTNERS if partners else MORRIS, f"Monthly property snapshots — {month}", intro + SIGNATURE, [combined])
+    files = [combined] + ([debt] if debt else [])
+    for f in files:   # send-email adds large files one request at a time; each one still has to fit in a request
+        if f.stat().st_size > 2.9e6:
+            raise SystemExit(f"{f.name} is {f.stat().st_size/1e6:.1f} MB — too large for one Graph request; send per property")
+    out = send_email(PARTNERS if partners else MORRIS, f"Monthly property snapshots — {month}", intro + SIGNATURE, files)
     s["emailed"] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "to": "partners" if partners else "morris"}
     save_state(st)
     print(out)

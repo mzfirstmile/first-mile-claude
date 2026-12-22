@@ -185,6 +185,11 @@ from `2.1 FMC Property Management/41 Flatbush/`:
   both if they are put in the forecast file instead.
 - cash: newest JLL balance sheet. Debt service stays blank until the note rates are on file.
 
+The monthly email carries two PDFs: the combined property snapshots and that month's Debt Snapshot
+(Morris 2026-12-22), to the same recipients. If the debt PDF did not build, the email goes without it and
+Morris's review copy says so. Each file must stay under 2.9 MB; `send-email` handles the pair by building a
+draft and adding files one at a time when attachments are too big for one Graph request.
+
 ## Email replies (snapshot / audit feedback)
 
 Replies from Morris (mz@) or Anthony (aalapatt@) to a "Monthly property snapshots…" or
