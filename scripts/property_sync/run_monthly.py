@@ -6,6 +6,7 @@
                                               #   record which properties closed last month
   (Claude then refreshes the snapshots: README "Monthly refresh", finalize.py, push_snapshot.py)
   python3 run_monthly.py pdfs                 # print the 11×17 PDFs (one combined + one per property)
+                                              #   + the Debt Snapshot (debt_snapshot.py; also `debt` alone)
   python3 run_monthly.py email [--partners]   # send the combined PDF; Morris only unless --partners
                                               #   AND state.partners_approved is true
   python3 run_monthly.py done [--note "…"]    # mark the month finished, log property_sync_runs
@@ -184,9 +185,24 @@ def cmd_pdfs(_):
         shutil.copy2(combined, exec_dir / f"First Mile Portfolio Snapshot - {issued:%b %Y}.pdf")
     except Exception as e:
         print("exec folder copy failed:", e)
-    st = load_state(); st.setdefault(tkey(y, m), {})["pdfs"] = [str(f) for f in made]; save_state(st)
+    debt = cmd_debt(None)   # Debt Snapshot PDF → 10. Property…/Debt Snapshots (Morris 2026-12-22)
+    st = load_state(); st.setdefault(tkey(y, m), {})["pdfs"] = [str(f) for f in made]
+    if debt:
+        st[tkey(y, m)]["debt_pdf"] = debt
+    save_state(st)
     print(json.dumps({"combined": str(combined), "size_mb": round(combined.stat().st_size / 1e6, 2),
                       "files": len(made), "dropbox": str(dest) if dest else None}, indent=1))
+
+
+def cmd_debt(_):
+    """Build the Debt Snapshot (senior + investor loans) for last month and file it in Dropbox."""
+    r = subprocess.run([sys.executable, "-u", str(Path(__file__).parent / "debt_snapshot.py")], capture_output=True, text=True)
+    print(r.stdout + r.stderr)
+    try:
+        return json.loads(r.stdout[r.stdout.index("{"):])["pdf"]
+    except Exception:  # noqa: BLE001
+        print("debt snapshot failed")
+        return None
 
 
 def send_email(to, subject, html, attachments=(), cc=None):
@@ -324,11 +340,12 @@ def main():
     sub.add_parser("should-run")
     sub.add_parser("gl")
     sub.add_parser("pdfs")
+    sub.add_parser("debt")
     pf = sub.add_parser("preflight"); pf.add_argument("--no-email", action="store_true"); pf.add_argument("--ignore", action="store_true")
     e = sub.add_parser("email"); e.add_argument("--partners", action="store_true"); e.add_argument("--approved", action="store_true")
     d = sub.add_parser("done"); d.add_argument("--note", default="")
     a = ap.parse_args()
-    {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "email": cmd_email, "done": cmd_done}[a.cmd](a)
+    {"should-run": cmd_should_run, "gl": cmd_gl, "preflight": cmd_preflight, "pdfs": cmd_pdfs, "debt": cmd_debt, "email": cmd_email, "done": cmd_done}[a.cmd](a)
 
 
 if __name__ == "__main__":

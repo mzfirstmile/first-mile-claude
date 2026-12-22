@@ -182,3 +182,9 @@ property-snapshot.js / scripts, commit + push), answer with `feedback.py reply <
 (threaded, from aiassistant@, via auto-reply `action:'thread_reply'`, which only works on
 snapshot_feedback emails) and close with `feedback.py done <id>`. Partner sends still need
 Morris's approval (`partners_approved`).
+
+## Debt Snapshot (added 2026-12-22)
+`debt_snapshot.py` builds an 11×17 PDF of every loan — senior mortgages and the investor (Ring / yen pref fund + USD) loans — and files it in Dropbox `0.2 FMC Executive/10. Property…/Debt Snapshots/First Mile Debt Snapshot - <Mon YYYY>.pdf`. `run_monthly.py pdfs` runs it after the property PDFs (or `run_monthly.py debt` alone).
+- **Senior loans:** curated in `~/fm-jobs/property-sync/work/debt_senior.json` (one object per loan: lender, status current|proposed|repaid, balance, rate + `rate_label`, maturity, amortization, prepayment, covenants, reserves, reporting, `watch` notes, `source_files`). `bs_accounts` lists Yardi balance-sheet accounts (prefix `-` to subtract); when a newer balance sheet exists their sum replaces the balance, so balances refresh monthly. Other terms change only on a modification / refinancing — edit the JSON then.
+- **Investor loans:** read live from `iw_vehicles` / `iw_positions` / `iw_ledger` (kind loan | pref_equity); deal assignment from position notes (`DEAL_RE`). Yen converted at the ECB rate (api.frankfurter.dev) and compared with the rate locked at funding.
+- NOI for DSCR / debt yield = next year's forecast from `property_snapshots`.
