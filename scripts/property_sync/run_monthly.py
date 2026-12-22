@@ -129,6 +129,7 @@ def _server():
 def print_pdf(query, out):
     url = f"http://127.0.0.1:{PORT}/partner-report.html?prop={query}"
     subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+                    "--disable-pdf-tagging",   # tags add ~1 MB to the combined PDF (email limit 2.9 MB)
                     "--virtual-time-budget=60000", f"--print-to-pdf={out}", url],
                    capture_output=True, timeout=240)
     if not out.exists() or out.stat().st_size < 20000:
