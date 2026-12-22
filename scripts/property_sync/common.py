@@ -45,9 +45,9 @@ PROPERTIES = [
     # 41 Flatbush: First Mile is asset manager only; JLL keeps the books (no Yardi sync) – refresh by hand
     {"id": "rec5piW2SopCp4Z1b", "name": "41 Flatbush", "yardi": None,
      "folder": "2.1 FMC Property Management/41 Flatbush", "budget_dir": None},
-    {"id": "recRBRiverCentr01", "name": "Red Bank - River Center", "yardi": "p0000008",
+    {"id": "recRBRiverCentr01", "name": "Red Bank - River Center", "yardi": None,  # books kept by Paramount
      "folder": "2.1 FMC Property Management/Red Bank - 1 River Centre", "budget_dir": None},
-    {"id": "prop_deforest", "name": "1 & 25 Deforest Ave", "yardi": None,
+    {"id": "prop_deforest", "name": "1 & 25 Deforest Ave", "yardi": "p0000008",
      "folder": "2.1 FMC Property Management/1 & 25 Deforest Ave Summit, NJ", "budget_dir": None},
     {"id": "prop_132_40_metropolitan", "name": "132-40 Metropolitan Ave", "yardi": None,
      "folder": "2.2 Passive Investments/132-40 Metropolitan Ave", "budget_dir": None},

@@ -83,7 +83,8 @@ PROPERTY_MAP: dict[str, dict[str, str]] = {
     "p0000005": {"id": "recqfxJfdqCXCLOuD", "name": "61 S Paramus"},
     "p0000006": {"id": "recxF4R64gbb5Sowj", "name": "575 Broadway"},
     "p0000007": {"id": "recF3zFKbY4wJ4P40", "name": "1700 East Putnam"},
-    "p0000008": {"id": "recRBRiverCentr01", "name": "Red Bank - River Center"},
+    "p0000008": {"id": "prop_deforest", "name": "1 & 25 Deforest Ave"},
+    # Red Bank has no Yardi code: Paramount keeps its books
     # 60-18 Metropolitan & 132-40 Metropolitan are passive/non-Yardi; add Yardi
     # codes here if/when accountant starts publishing those statements.
 }

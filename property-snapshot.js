@@ -47,6 +47,8 @@
   .ps-slim .ps-s .t,.ps-slim .ps-s .x,.ps-slim .ps-s .r,.ps-slim .ps-s .m{font-size:10px!important}
   .ps-slim .ps-s .t{display:block;flex-shrink:1;min-width:0;white-space:nowrap;text-overflow:ellipsis}
   .ps-slim .ps-s .tag{position:static;align-self:center}
+  .ps-slim .ps-s .m,.ps-slim .ps-s .r,.ps-slim .ps-s .x{flex-shrink:0}
+  @container (max-width:330px){.ps-slim .ps-s{gap:5px}.ps-slim .ps-s .m span:not(:last-child){display:none}}
   @container (max-width:92px){.ps-slim .ps-s .m,.ps-slim .ps-s .r{display:none}}
   .ps-dense .ps-s{display:block;padding:3px 6px;line-height:1.15}
   .ps-dense .ps-s .x,.ps-dense .ps-s .r{display:inline-block;margin-right:8px}

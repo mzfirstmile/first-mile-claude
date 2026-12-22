@@ -99,6 +99,9 @@ def collect(prop, year, verbose=False):
     today = dt.date.today()
     for f in candidate_files(prop, year):
         materialize(f)
+        tree = yardi.twelve_month_tree(f)
+        if tree == "bs":   # same Yardi report run on the balance sheet tree: not a P&L
+            continue
         try:
             results = yardi.parse(f)
         except Exception as e:
@@ -152,6 +155,8 @@ def collect(prop, year, verbose=False):
             cls = 1  # reforecast sheet inside a budget file
             if not act_months and res.get("kind") == "actual":
                 act_months = set(by_month); cls = 2  # Yardi 12-month statement
+            if tree == "is":
+                cls = 3  # full-year P&L straight from the ledger: the newest one replaces older monthly reports
             if len({r["gl"] for r in res["rows"] if abs(r["amount"]) > 0.004}) < 25:
                 continue   # partial sheet (CAM calc, one schedule) — not a full P&L
             for ym in act_months:
@@ -173,7 +178,8 @@ def dedupe(rows):
         k = r["gl"]
         if k not in out or (abs(out[k]["amount"]) < 0.005 and abs(r["amount"]) > 0.005):
             out[k] = r
-    return [r for r in out.values() if abs(r["amount"]) > 0.004]
+    # Accounts under 4000 are balance sheet entries Yardi prints below net cash flow, not income
+    return [r for r in out.values() if abs(r["amount"]) > 0.004 and int(re.match(r"\d+", r["gl"])[0]) >= 4000]
 
 
 def loaded_sources(pid):
@@ -288,7 +294,7 @@ def main():
     ap.add_argument("--verbose", "-v", action="store_true")
     a = ap.parse_args()
     # Red Bank's books are Paramount's (own chart of accounts) — loaded by hand, not here.
-    props = [find_property(a.property)] if a.property else [p for p in PROPERTIES if p["yardi"] and p["yardi"] != "p0000008"]
+    props = [find_property(a.property)] if a.property else [p for p in PROPERTIES if p["yardi"] and p["yardi"] != "p0000008"]  # Deforest (p0000008): first Yardi month (Nov 2026) is incomplete, add it once a full close is filed
     out = []
     for p in props:
         print(f"== {p['name']}")

@@ -41,7 +41,7 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = 8765
 SNAP_DIR_NAME = "0. Overall Property Management/Monthly Property Snapshots"
 EXEC_SNAP_PARENT = "0.2 FMC Executive"   # combined PDF goes to <"10. Property …" folder>/Portfolio Monthly Snapshots
-SYNCED = [p for p in PROPERTIES if p.get("yardi") and p["id"] != "recRBRiverCentr01"]   # Yardi books (Red Bank = Paramount COA)
+SYNCED = [p for p in PROPERTIES if p.get("yardi") and p["id"] != "prop_deforest"]   # Yardi books. Red Bank: Paramount keeps them. Deforest: add once its first full close is filed
 
 
 def load_state():

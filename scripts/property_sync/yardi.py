@@ -89,6 +89,23 @@ def _account_cols(rows):
     return c, c + 1
 
 
+def twelve_month_tree(path):
+    """Tree of Yardi's "12 Month Actual-Budget" report: "is" (P&L), "bs" (balance sheet) or None if another file.
+    The "bs" version shows each month's CHANGE per account, not month-end balances."""
+    if Path(path).suffix.lower() not in (".xlsx", ".xlsm"):
+        return None
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        rows = list(wb.worksheets[0].iter_rows(max_row=6, max_col=3, values_only=True))
+        wb.close()
+    except Exception:
+        return None
+    head = " ".join(str(c) for r in rows for c in r if c)
+    if "12 Month Actual-Budget" not in head:
+        return None
+    return "bs" if "ysi_bs" in head else "is"
+
+
 def parse_sheet(path: Path, ws, year_hint=None):
     rows = [list(r) for r in ws.iter_rows(values_only=True)]
     if not rows:

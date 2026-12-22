@@ -35,13 +35,17 @@ def is_conc(r):
         FREE_RENT.search(r["account_name"] or "") or r["gl_code"] in ("4015", "4060", "4061", "4062"))
 
 
-def amt(r):
+def amt(r, actual=False):
+    if actual:
+        return float(r["amount"])   # the ledger's own sign: a positive concession is a real reversal
     # some 2026 Yardi budgets store "Less: rent concessions" as a positive number
     return -abs(float(r["amount"])) if is_conc(r) else float(r["amount"])
 
 
 def section(code):
     c = int("".join(ch for ch in str(code) if ch.isdigit())[:4] or 0)   # '5460a' → 5460
+    if c < 4000:
+        return "balance"   # balance sheet entry printed under net cash flow: never income
     return "revenue" if c < 5000 else "opex" if c < 7000 else "below"
 
 
@@ -53,14 +57,14 @@ def totals(pid, years):
         closed = sorted({r["month"] for r in act if abs(float(r["amount"])) > 0.004})
         # contiguous closed months from January
         closed = [m for i, m in enumerate(closed, 1) if m == i]
-        agg = {"revenue": 0.0, "opex": 0.0, "below": 0.0}
+        agg = {"revenue": 0.0, "opex": 0.0, "below": 0.0, "balance": 0.0}
         fr = 0.0   # rent concessions / free rent inside revenue (negative lines)
-        bud_agg = {"revenue": 0.0, "opex": 0.0, "below": 0.0}
+        bud_agg = {"revenue": 0.0, "opex": 0.0, "below": 0.0, "balance": 0.0}
         for r in act:
             if r["month"] in closed and is_detail(r["gl_code"], r["account_name"]):
-                agg[section(r["gl_code"])] += amt(r)
+                agg[section(r["gl_code"])] += amt(r, actual=True)
                 if is_conc(r):
-                    fr += abs(float(r["amount"]))
+                    fr -= float(r["amount"])
         for r in bud:
             if is_detail(r["gl_code"], r["account_name"]):
                 bud_agg[section(r["gl_code"])] += amt(r)

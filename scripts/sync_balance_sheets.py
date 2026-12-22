@@ -224,7 +224,8 @@ def all_balance_sheets(folder: Path) -> list[Path]:
         for p in glob.glob(str(folder / "**" / pat), recursive=True):
             if p not in seen:
                 seen.add(p); out.append(Path(p))
-    out = [p for p in out if not p.name.startswith("~$")]
+    # "12Month_Activity" = Yardi's 12-month report on the balance sheet tree: monthly changes, not balances
+    out = [p for p in out if not p.name.startswith("~$") and "12month" not in p.name.lower()]
     return out
 
 
