@@ -123,7 +123,7 @@ def investor_loans(asof, fx_now):
     veh = sql("select id,slug,name,kind,status,currency,property_name,closing_date,end_date,interest_rate,day_count,"
               "payment_frequency,agreement_terms,notes from iw_vehicles where kind in ('loan','pref_equity')")
     pos = sql("select p.id,p.vehicle_id,p.investor_id,p.commitment,p.currency,p.usd_amount,p.fx_rate,p.rate,p.wire_date,"
-              "p.exit_date,p.status,p.notes,i.name inv from iw_positions p left join iw_investors i on i.id=p.investor_id")
+              "p.exit_date,p.status,p.notes,i.name inv,i.contact_name contact,i.country from iw_positions p left join iw_investors i on i.id=p.investor_id")
     led = sql("select vehicle_id,investor_id,period,paid_date,entry_type,amount,currency,status,note from iw_ledger "
               "where entry_type in ('principal_paydown','interest_paid')")
     out, converted = [], []
@@ -165,7 +165,7 @@ def investor_loans(asof, fx_now):
                 if v["slug"] == "pref-fund-ii-jpy" and "oakmanor" in (note or "").lower():
                     flag = "Listed in the Pref Fund II statement at 6% — may duplicate the $1.5M USD loan from the same holder; excluded from totals until confirmed"
                 out.append({"vehicle": v["name"], "slug": v["slug"], "kind": v["kind"], "deal": deal,
-                            "holder": p["inv"], "currency": v["currency"], "original": amt, "repaid": amt - bal,
+                            "holder": p["inv"], "contact": p["contact"], "country": p["country"], "currency": v["currency"], "original": amt, "repaid": amt - bal,
                             "balance": bal, "fx_funding": fx0 if v["currency"] == "JPY" else None,
                             "usd_funding": usd_fund, "usd_now": usd_now, "rate": rate, "day_count": v["day_count"],
                             "frequency": v["payment_frequency"], "funded": p["wire_date"], "maturity": v["end_date"],
@@ -221,7 +221,7 @@ def m(x, dec=0):
 
 
 def yen(x):
-    return "—" if x is None else f"¥{x/1e6:,.{0 if abs(x) >= 1e8 else 2}f}M"
+    return "—" if x is None else f"¥{x/1e6:,.{0 if abs(x) >= 1e8 or x % 1e6 == 0 else 2}f}M"
 
 
 def pct(x, dec=2):
@@ -324,15 +324,16 @@ def build_html(asof, label, senior, inv, converted, fx, fx_date, noi):
         dscr = n_now / sds if (n_now and sds) else None
         dscr_all = n_now / (sds + ids) if (n_now and sds + ids) else None
         lenders = "<br>".join(f"{esc(s['lender'])} — {esc(s.get('rate_label') or pct(s.get('rate')) + ' ' + (s.get('rate_type') or ''))}" for s in sl) or "—"
-        mats = "<br>".join(f"{date_s(s.get('maturity_date'))} {maturity_pill(s.get('maturity_date'), asof)}" for s in sl) or "—"
+        mats = "<br>".join(f"{date_s(s.get('maturity_date'))}{'*' if s.get('maturity_note') else ''} {maturity_pill(s.get('maturity_date'), asof)}" for s in sl) or "—"
         il = [i for i in il if not i["flag"]]
         invs = "<br>".join(sorted({f"{esc(i['vehicle'].split(' — ')[0])} {pct(i['rate'], 1)}" for i in il})) or "—"
+        iyen = sum(i["balance"] for i in il if i["currency"] == "JPY")
         imat = "<br>".join(sorted({date_s(i['maturity']) for i in il})) or "—"
         rows.append(f"<tr><td class='l'><b>{esc(name)}</b></td><td class='l'>{lenders}</td><td>{m(sbal) if sl else '—'}</td><td class='l'>{mats}</td>"
-                    f"<td class='l'>{invs}</td><td>{m(ibal) if il else '—'}</td><td class='l'>{imat}</td><td><b>{m(sbal + ibal)}</b></td>"
+                    f"<td class='l'>{invs}</td><td><b>{yen(iyen) if iyen else '—'}</b></td><td>{m(ibal) if il else '—'}</td><td class='l'>{imat}</td><td><b>{m(sbal + ibal)}</b></td>"
                     f"<td>{m(n_now)}</td><td>{f'{dscr:.2f}x' if dscr else '—'}</td><td>{f'{dscr_all:.2f}x' if dscr_all else '—'}</td>"
                     f"<td>{pct(n_now / sbal, 1) if (n_now and sbal) else '—'}</td></tr>")
-    rows.append(f"<tr class='tot'><td class='l'>Total</td><td></td><td>{m(tot_sr)}</td><td></td><td></td><td>{m(tot_inv_now)}</td><td></td>"
+    rows.append(f"<tr class='tot'><td class='l'>Total</td><td></td><td>{m(tot_sr)}</td><td></td><td></td><td>{yen(jpy)}</td><td>{m(tot_inv_now)}</td><td></td>"
                 f"<td>{m(tot_sr + tot_inv_now)}</td><td></td><td></td><td></td><td></td></tr>")
 
     # maturity ladder
@@ -356,16 +357,19 @@ def build_html(asof, label, senior, inv, converted, fx, fx_date, noi):
             f"<div class='kpi'><span>Yen exposure</span><b>{yen(jpy)}</b><span>{m(tot_inv_fund - tot_inv_now)} {'less' if tot_inv_fund >= tot_inv_now else 'more'} in USD than at funding</span></div>"
             "</div>")
 
-    p1 = (f"<div class='hdr'><div><h1>First Mile Capital — Debt Snapshot</h1><div class='sub'>Balances as of {asof:%B %-d, %Y} · "
+    new = [s for s in cur if d(s.get("origination_date")) and d(s["origination_date"]) > asof]
+    later = "".join(f", {esc(DEAL_NAME.get(s['property_id']))} updated for its {d(s['origination_date']):%B %-d} refinance" for s in new)
+    p1 = (f"<div class='hdr'><div><h1>First Mile Capital — Debt Snapshot</h1><div class='sub'>Balances as of {asof:%B %-d, %Y}{later} · "
           f"USD/JPY {fx:,.2f} ({esc(fx_date)}, ECB)</div></div><div class='sub'>Prepared {dt.date.today():%B %-d, %Y}</div></div>"
           + kpis +
           "<h2>Debt by property</h2><table><tr><th class='l'>Property</th><th class='l'>Senior lender · rate</th><th>Senior balance</th>"
-          "<th class='l'>Senior maturity</th><th class='l'>Investor loans</th><th>Investor balance (USD today)</th><th class='l'>Investor maturity</th>"
+          "<th class='l'>Senior maturity</th><th class='l'>Investor loans</th><th>Yen due</th><th>Investor loans in USD today</th><th class='l'>Investor maturity</th>"
           f"<th>Total debt</th><th>NOI {yr} (fcst)</th><th>DSCR senior</th><th>DSCR incl. investor</th><th>Debt yield (senior)</th></tr>"
           + "".join(rows) + "</table>"
           f"<div class='note'>NOI is the {yr} forecast from the monthly property snapshot. "
           "DSCR = NOI ÷ annual debt service; investor-loan debt service is interest only at today's yen rate. "
-          "Investor loans sit above the property's senior loan in the capital stack — they are owed by First Mile's investing entities, not by the property.</div>"
+          "Investor loans sit above the property's senior loan in the capital stack — they are owed by First Mile's investing entities, not by the property."
+          + "".join(f" * {esc(DEAL_NAME.get(s['property_id']))} maturity {esc(s['maturity_note'])}." for s in cur if s.get("maturity_note")) + "</div>"
           f"<div class='grid2'><div><h2>Maturity ladder</h2>{ladder}</div><div><h2>Watch list</h2>{watch_html(cur, inv, asof)}</div></div>")
 
     # ── page 2: senior loan cards ──
@@ -383,7 +387,7 @@ def build_html(asof, label, senior, inv, converted, fx, fx_date, noi):
             f"{' · hedge: ' + esc(s['rate_hedge']) if s.get('rate_hedge') else ''}</div>"
             f"<div>Debt service</div><div>{m(s.get('monthly_debt_service'))}/mo · {m(s.get('annual_debt_service'))}/yr</div>"
             f"<div>Amortization</div><div>{esc(s.get('amortization') or '—')}</div>"
-            f"<div>Originated / matures</div><div>{date_s(s.get('origination_date'))} → <b>{date_s(s.get('maturity_date'))}</b> {maturity_pill(s.get('maturity_date'), asof)}"
+            f"<div>Originated / matures</div><div>{date_s(s.get('origination_date'))} → <b>{date_s(s.get('maturity_date'))}</b> {maturity_pill(s.get('maturity_date'), asof)}{' <i>' + esc(s['maturity_note']) + '</i>' if s.get('maturity_note') else ''}"
             f"{'<br>Extensions: ' + esc(s['extension_options']) if s.get('extension_options') else ''}</div>"
             f"<div>Prepayment</div><div>{esc(s.get('prepayment') or '—')}</div>"
             f"<div>Covenants</div><div>{esc(s.get('covenants') or '—')}</div>"
@@ -395,8 +399,8 @@ def build_html(asof, label, senior, inv, converted, fx, fx_date, noi):
                     f"<td>{m(s.get('original_amount') or s.get('current_balance'))}</td><td>{pct(s.get('rate'), 2)}</td>"
                     f"<td class='l'>{esc(s.get('index_spread') or s.get('rate_type') or '')}</td><td class='l'>{esc(s.get('amortization') or '')}</td>"
                     f"<td class='l'>{esc(s.get('notes') or '')}</td></tr>" for s in prop)
-    p2 = ("<div class='pb'></div><h2>Senior mortgage terms</h2><div class='grid3'>" + "".join(cards) + "</div>"
-          + (("<h2>Refinancings in progress (not closed)</h2><table><tr><th class='l'>Property</th><th class='l'>Lender</th><th>Amount</th>"
+    p2 = ("<div class='pb'></div><h2>Senior mortgage terms</h2><div class='grid3'>" + "".join(cards) + "</div>")
+    p1 += ((("<h2>Refinancings in progress (not closed)</h2><table><tr><th class='l'>Property</th><th class='l'>Lender</th><th>Amount</th>"
               "<th>Rate</th><th class='l'>Index</th><th class='l'>Amortization</th><th class='l'>Status</th></tr>" + prows + "</table>") if prows else ""))
 
     # ── page 3: investor loans ──
@@ -405,34 +409,66 @@ def build_html(asof, label, senior, inv, converted, fx, fx_date, noi):
         il = [i for i in inv if i["deal"] == pid]
         if not il:
             continue
-        irows.append(f"<tr class='deal'><td class='l' colspan='13'>{esc(name)}</td></tr>")
+        irows.append(f"<tr class='deal'><td class='l' colspan='2'>{esc(name)}</td><td>{deal_due(il)[0]}</td><td>{deal_due(il)[1]}</td><td colspan='9'></td></tr>")
         for i in sorted(il, key=lambda x: (x["vehicle"], -(x["balance"] or 0))):
             ccy = i["currency"]
             nxt = next_payment(i, asof)
             irows.append(
-                f"<tr{GREY if i['flag'] else ''}><td class='l'>{esc(i['vehicle'])}</td><td class='l'>{esc(i['holder'])}</td>"
+                f"<tr{GREY if i['flag'] else ''}><td class='l'><b>{esc(i['holder'])}</b></td><td class='l'>{esc(i['vehicle'])}</td>"
+                f"<td><b>{yen(i['balance']) if ccy == 'JPY' else '—'}</b></td><td><b>{m(i['usd_now'])}</b></td>"
                 f"<td>{yen(i['original']) if ccy == 'JPY' else m(i['original'])}</td>"
                 f"<td>{(yen(i['repaid']) if ccy == 'JPY' else m(i['repaid'])) if i['repaid'] else '—'}</td>"
-                f"<td><b>{yen(i['balance']) if ccy == 'JPY' else m(i['balance'])}</b></td>"
-                f"<td>{('¥%.2f' % i['fx_funding']) if i['fx_funding'] else '—'}</td><td>{m(i['usd_funding'])}</td><td><b>{m(i['usd_now'])}</b></td>"
+                f"<td>{('¥%.2f' % i['fx_funding']) if i['fx_funding'] else '—'}</td><td>{m(i['usd_funding'])}</td>"
                 f"<td>{pct(i['rate'], 1)} {esc(i['day_count'] or '')}</td><td>{date_s(i['funded'])}</td><td>{date_s(i['maturity'])} {maturity_pill(i['maturity'], asof)}</td>"
                 f"<td class='l'>{nxt}</td><td class='l'>{esc(i['flag'] or '')}</td></tr>")
-    irows.append(f"<tr class='tot'><td class='l' colspan='6'>Total (excluding rows to confirm)</td><td>{m(tot_inv_fund)}</td><td>{m(tot_inv_now)}</td><td colspan='5'></td></tr>")
+    irows.append(f"<tr class='tot'><td class='l' colspan='2'>Total (excluding rows to confirm)</td><td>{yen(jpy)}</td><td>{m(tot_inv_now)}</td><td colspan='3'></td><td>{m(tot_inv_fund)}</td><td colspan='5'></td></tr>")
     conv = "".join(f"<li>{esc(c['name'])}: {m(c['amount'])} converted {date_s(c['date'])} — {esc(c['note'])}</li>" for c in converted)
     p3 = ("<div class='pb'></div><h2>Investor loans — Ring / yen pref funds and USD loans</h2>"
-          "<table><tr><th class='l'>Vehicle</th><th class='l'>Note holder</th><th>Original</th><th>Repaid</th><th>Balance</th><th>FX at funding</th>"
-          "<th>USD at funding</th><th>USD today</th><th>Rate</th><th>Funded</th><th>Maturity</th><th class='l'>Next interest payment</th><th class='l'>Note</th></tr>"
+          "<table><tr><th class='l'>Lender</th><th class='l'>Vehicle</th><th>Yen due</th><th>USD today</th><th>Original</th><th>Repaid</th><th>FX at funding</th>"
+          "<th>USD at funding</th><th>Rate</th><th>Funded</th><th>Maturity</th><th class='l'>Next interest payment</th><th class='l'>Note</th></tr>"
           + "".join(irows) + "</table>"
           f"<div class='note'>Yen balances converted at ¥{fx:,.2f}/$ ({esc(fx_date)}). 'USD at funding' uses the rate locked when each note was wired; "
           "the difference is the unhedged FX gain (yen weaker) or loss (yen stronger) on repayment. Interest is paid quarterly in arrears; "
           "the next-payment column is the contractual amount for the current quarter (yen notes at today's rate). "
           "Source: Investor Waterfalls ledger (payments recorded through the latest AppFolio / tracker update).</div>"
+          + "<h2>Who the yen lenders are</h2>" + lenders_html(inv)
           + (f"<h3>Converted / repaid</h3><ul class='q'>{conv}</ul>" if conv else ""))
     return f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Debt Snapshot {label}</title><style>{CSS}</style></head><body>{p1}{p2}{p3}</body></html>"
 
 
 SENIOR_ALL: list = []
 GREY = ' style="color:#8a8f99"'
+
+
+def deal_due(il):
+    il = [i for i in il if not i["flag"]]
+    y = sum(i["balance"] for i in il if i["currency"] == "JPY")
+    return (yen(y) if y else "—"), m(sum(i["usd_now"] for i in il))
+
+
+def lenders_html(inv):
+    """One line per person behind the yen notes, from the investor records (company, contact, country, deals)."""
+    people = {}
+    for i in inv:
+        people.setdefault(i["contact"] or i["holder"], []).append(i)
+    out = []
+    for who, notes in people.items():
+        jp = [i for i in notes if i["currency"] == "JPY"]
+        if not jp:
+            continue
+        due = sum(i["balance"] for i in jp if not i["flag"])
+        cos = [c for c in dict.fromkeys(i["holder"] for i in notes) if c != who]
+        by = {}
+        for i in notes:
+            if not i["flag"]:
+                k = (i["deal"], i["currency"])
+                by[k] = by.get(k, 0) + i["balance"]
+        what = ", ".join(f"{yen(v) if c == 'JPY' else m(v) + ' USD'} on {DEAL_NAME.get(dl, dl)}" for (dl, c), v in by.items())
+        since = min((d(i["funded"]) for i in notes if d(i["funded"])), default=None)
+        place = f"{esc(notes[0]['country'])}-based" if notes[0]["country"] else ""
+        out.append((due, f"<div class='card'><h3>{esc(who)}</h3>{place} {'lender through ' + esc(', '.join(cos)) if cos else 'individual lender'}: "
+                         f"{esc(what)}.{f' With First Mile since {since:%B %Y}.' if since else ''}</div>"))
+    return "<div class='grid3'>" + "".join(h for _, h in sorted(out, key=lambda x: -x[0])) + "</div>"
 
 
 def next_payment(i, asof):

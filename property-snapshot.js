@@ -148,7 +148,7 @@
     const notes = [];
     (d.buildings || []).forEach(b => (b.floors || []).forEach(f => (f.suites || []).forEach(s => { const n = s.rent_note && `<b>${esc(s.tenant)}</b>: ${esc(s.rent_note)}`; if (n && !notes.includes(n)) notes.push(n); })));
     if (d.pipeline && d.pipeline.length)
-      h += `<div class="ps-pipe"><b>Pipeline:</b> ${d.pipeline.map(p => `${esc(p.tenant)} — ${sf(p.sf)} SF${p.suite ? ' (#' + esc(p.suite) + ')' : ''}${p.note ? ', ' + esc(p.note) : ''}`).join(' · ')}</div>`;
+      h += `<div class="ps-pipe"><b>Pipeline:</b> ${d.pipeline.map(p => `${esc(p.tenant)}${p.sf ? ` — ${sf(p.sf)} SF` : ''}${p.suite ? ' (#' + esc(p.suite) + ')' : ''}${p.note ? ', ' + esc(p.note) : ''}`).join(' · ')}</div>`;
     if (notes.length) {
       const cap = opts.compact ? 8 : 999;
       h += `<div class="ps-note">* ${notes.slice(0, cap).join(' · ')}${notes.length > cap ? ` · +${notes.length - cap} more rent notes on the site` : ''}</div>`;
@@ -158,7 +158,7 @@
   }
 
   // ── forecast / annual cash flow ──
-  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', 'cash flow forecast': 'Cash-flow fcst', uw: 'UW' };
+  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', 'cash flow forecast': 'Cash-flow fcst', uw: 'UW', estimate: 'Estimate', 'in-place leases': 'In-place leases' };
   function forecastColumns(fc) {
     const d = (fc && fc.data) || {};
     const hist = (d.history || []).map(h => ({ ...h, _hist: true, basis: 'actual' }));
@@ -407,6 +407,7 @@
   .pf-t{width:100%;border-collapse:collapse;font-size:14px}.pf-t th{font-size:11.5px;color:#5b6472;font-weight:600;text-align:right;padding:4px 6px;border-bottom:1.5px solid #12355b}.pf-t tr.pf-g th{border-bottom:none;text-align:center;color:#12355b;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
   .pf-t td{padding:5px 6px;text-align:right;border-bottom:1px solid #e3e6ea;white-space:nowrap}.pf-t td:first-child,.pf-t th:first-child{text-align:left}.pf-name img{height:.42in;width:.62in;object-fit:cover;border-radius:4px;vertical-align:middle;margin-right:.1in}
   .pf-roe{font-size:17px;font-weight:700;color:#1a7f4b}.pf-big{font-size:21px;font-weight:700;color:#12355b}.pf-mut{color:#6b7280}.pf-t .pos,.pf-bar .pos{color:#1a7f4b;font-weight:600}.pf-t .neg{color:#c0392b;font-weight:600}
+  .pf-tight td{padding-top:2px!important;padding-bottom:2px!important}.pf-tight img{height:.3in!important}
   .pf-bar{display:flex;align-items:center;margin:.02in 0}.pf-bl{width:2.1in;font-size:12.5px;font-weight:600}.pf-bt{flex:1;font-size:12px;line-height:1.05}.pf-b{display:inline-block;height:.12in;vertical-align:middle;border-radius:2px;margin:1px .06in 1px 0}.pf-b0{background:#c7ccd3}.pf-b1{background:#2a6db0}
   .pf-notes ul{margin:0;padding-left:16px;font-size:10.5px;line-height:1.3}.pf-notes li{margin:0 0 2px}
   .rp-box h3{margin:0 0 .06in;font-size:13px;color:#12355b;text-transform:uppercase;letter-spacing:.04em}
@@ -459,7 +460,7 @@
     const ny = fc && fc.data && (fc.data.years || []).find(y => y.year === curY + 1);
     const kpis = `<div class="ps-wrap ps-kpis" style="gap:22px">
       <div class="ps-kpi"><b>${st ? pct(st.data.occupancy_pct) : '—'}</b><span>Occupied today</span></div>
-      <div class="ps-kpi"><b>${fy ? fmtM(fy.noi) : '—'}</b><span>${curY} NOI (act + bgt)</span></div>
+      <div class="ps-kpi"><b>${fy ? fmtM(fy.noi) : '—'}</b><span>${curY} NOI (${fy && fy.basis === 'estimate' ? 'full-year est.' : 'act + bgt'})</span></div>
       <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (${ny && ny.basis === 'cash flow forecast' ? 'cash-flow fcst' : 'budget'})${ny && ny.free_rent ? ' · ANOI ' + fmtM(ny.anoi) : ''}</span></div>
       <div class="ps-kpi"><b>${cash ? fmtM(cash.data.reserves_total) : '—'}</b><span>Reserves</span></div></div>`;
     const uo = fc && fc.data && fc.data.uw_original, rt = fc && fc.data && fc.data.returns;
@@ -500,7 +501,7 @@
   }
 
   // Downscale a photo to a small JPEG data URL so PDFs stay small enough to email.
-  async function thumb(url, w = 360) {
+  async function thumb(url, w = 240) {
     if (!url) return '';
     try {
       const img = new Image(); img.crossOrigin = 'anonymous';
@@ -508,7 +509,7 @@
       const c = document.createElement('canvas'); c.width = w; c.height = Math.round(img.naturalHeight * w / img.naturalWidth);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       g.drawImage(img, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.7);
+      return c.toDataURL('image/jpeg', 0.65);
     } catch (e) { return url; }
   }
   // Portfolio summary: projected IRR / EMx vs the closing plan for every property, first page of the combined PDF.
@@ -540,7 +541,7 @@
       <td>${r.occ != null ? pct(r.occ) : '—'}</td><td>${fmtM(r.noi0)}</td><td>${fmtM(r.noi1)}</td>
       <td class="${r.cf1 < 0 ? 'neg' : ''}">${r.cf1 != null ? fmtM(r.cf1) : '—'}</td>
       <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td>
-      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">no First Mile ownership</td>' : !r.gross1 && r.cap1 ? `<td colspan="5" class="pf-mut" style="text-align:center;white-space:normal">${fmtM(r.cap1)} refi proceeds (return of capital); no operating distribution</td>` : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
+      ${r.noDist ? '<td colspan="5" class="pf-mut" style="text-align:center">asset management only</td>' : !r.gross1 && r.cap1 ? `<td colspan="5" class="pf-mut" style="text-align:center;white-space:normal">${fmtM(r.cap1)} refi proceeds (return of capital); no operating distribution</td>` : r.gross1 == null || !r.gross1 ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : `
       <td>${fmtM(r.gross1)}</td><td class="pf-mut">${r.roeEq ? pct(r.gross1 / r.roeEq) : '—'}</td>
       <td class="pf-mut">${r.amf1 ? '(' + fmtM(r.amf1) + ')' : '$0'}${r.amfDef ? `<br><span style="font-size:10px">${fmtM(r.amfDef)} deferred</span>` : ''}</td>
       <td><b>${fmtM(r.dist1)}</b></td><td class="pf-roe">${r.roeEq ? pct(r.dist1 / r.roeEq) : '—'}</td>`}</tr>`).join('');
@@ -556,7 +557,7 @@
         <div><h1>Portfolio summary</h1><div class="s">Projected returns vs. the original plan at closing · ${rows.length} properties</div></div>
         <div class="r"><b>Monthly property snapshot — ${esc(month)}</b><br>Prepared ${esc(asOf)} · First Mile Capital · Confidential</div></div>
       <div class="rp-body" style="grid-template-rows:auto 1fr;gap:.16in">
-        <div class="rp-box"><table class="pf-t">
+        <div class="rp-box"><table class="pf-t${rows.length > 9 ? ' pf-tight' : ''}">
           <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="4">Operations</th><th></th><th colspan="5">${curY + 1} plan — gross, First Mile fee, net to investors</th></tr>
           <tr><th>Property</th><th>Equity (UW)</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Projected now</th><th>At closing</th><th>Change</th>
             <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; cap.</th><th>${curY} distributed YTD (net)</th><th>Gross</th><th>Gross RoE</th><th>Asset mgmt fee</th><th>Net to investors</th><th>Net RoE</th></tr>
@@ -566,7 +567,7 @@
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
             <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
-            <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity on the property's books (the base used throughout this report). 575 Broadway has no First Mile ownership, so no distributions or returns are shown.</li>
+            <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity on the property's books (the base used throughout this report). 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>
             ${notes}</ul></div>
         </div></div>
       <div class="rp-foot"><span>Detail for each property follows (two pages each).</span><span>Portfolio summary</span></div></div>`;

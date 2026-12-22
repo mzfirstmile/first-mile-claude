@@ -43,7 +43,7 @@ def check_forecast(d):
     need(isinstance(yrs, list) and len(yrs) >= 3, "forecast.years[] (≥3) required")
     for y in yrs:
         need(isinstance(y.get("year"), int) and isinstance(y.get("noi"), (int, float)), f"year row {y}")
-        need(y.get("basis") in ("actual", "actual+budget", "budget", "cash flow forecast", "uw"), f"year basis {y.get('basis')}")
+        need(y.get("basis") in ("actual", "actual+budget", "budget", "cash flow forecast", "uw", "estimate", "in-place leases"), f"year basis {y.get('basis')}")
 
 
 def check_cash(d):

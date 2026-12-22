@@ -172,6 +172,19 @@ Paramount's COA and is not loaded by `sync_gl.py`; its snapshot uses Paramount's
 1700 East Putnam's 2027 budget is the Yardi "Monthly-Cash-Flow-Summary" in the Budgets folder
 (the approved workbook only carries annual totals; both tie to the dollar).
 
+## 41 Flatbush (added 2026-12-22)
+
+Asset management only, like 575 Broadway: no distributions, RoE or closing underwriting. JLL keeps the
+books, so there is no GL sync and no approved-budget load; refresh the three JSON files by hand each month
+from `2.1 FMC Property Management/41 Flatbush/`:
+- stacking: newest `Stacking Plan*` checked against the rent roll in `Financial Packages/<year>` and signed leases.
+- forecast: prior years go in `data.history_file` (finalize.py uses it when a property has no GL books); current
+  year basis `estimate` (JLL full-year look-back tab in the budget workbook), next year = the newest budget
+  version (say in the narrative if it is a draft), later years basis `in-place leases` (signed leases only).
+  Free rent goes in `free_rent.json`, project status and tags in `capex_status.json`; finalize overwrites
+  both if they are put in the forecast file instead.
+- cash: newest JLL balance sheet. Debt service stays blank until the note rates are on file.
+
 ## Email replies (snapshot / audit feedback)
 
 Replies from Morris (mz@) or Anthony (aalapatt@) to a "Monthly property snapshots…" or
@@ -188,3 +201,7 @@ Morris's approval (`partners_approved`).
 - **Senior loans:** curated in `~/fm-jobs/property-sync/work/debt_senior.json` (one object per loan: lender, status current|proposed|repaid, balance, rate + `rate_label`, maturity, amortization, prepayment, covenants, reserves, reporting, `watch` notes, `source_files`). `bs_accounts` lists Yardi balance-sheet accounts (prefix `-` to subtract); when a newer balance sheet exists their sum replaces the balance, so balances refresh monthly. Other terms change only on a modification / refinancing — edit the JSON then.
 - **Investor loans:** read live from `iw_vehicles` / `iw_positions` / `iw_ledger` (kind loan | pref_equity); deal assignment from position notes (`DEAL_RE`). Yen converted at the ECB rate (api.frankfurter.dev) and compared with the rate locked at funding.
 - NOI for DSCR / debt yield = next year's forecast from `property_snapshots`.
+- **Yen notes:** the amount due is shown in yen first, then in USD at the day's ECB rate. "Who the yen lenders are"
+  is built from `iw_investors` (contact_name, country) and the positions; edit those records, not the PDF.
+- `maturity_note` on a senior loan prints beside its maturity date and as a `*` footnote on page 1. Use it when
+  the documents disagree, and clear it once the signed note is on file (132-40 Metro, Dec 2026 refinance).

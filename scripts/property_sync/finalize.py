@@ -26,7 +26,7 @@ from gl_totals import totals  # noqa: E402
 
 RESERVE_POLICY = {}   # reserve_policy.json: {pid: {year, deposits:[{label, amount, kind}], hold_floor, distribute_surplus}}
 CF_NEXT_YEAR = {}   # next_year_cf.json in the work folder: {pid: {year, revenue, opex, noi, free_rent, narrative, source}}
-NO_DISTRIBUTIONS = {"recxF4R64gbb5Sowj"}          # 575 Broadway – FM has no ownership
+NO_DISTRIBUTIONS = {"recxF4R64gbb5Sowj", "rec5piW2SopCp4Z1b"}   # 575 Broadway, 41 Flatbush – FM manages, no ownership
 SKIP_BOOKS = {"recRBRiverCentr01"}                # Red Bank: Paramount COA, not loaded by sync_gl
 RENAMES = [(re.compile(r"^Lincoln National( Life)?(?! .*Osaic).*$", re.I), "Lincoln National Life (Osaic)")]
 
@@ -169,6 +169,8 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None):
                        distribution_source=dh[y].get("source"), distribution_confidence=dh[y].get("confidence"))
         if len(row) > 1:
             hist.append(row)
+    if not hist and data.get("history_file"):   # books kept outside our GL tables (41 Flatbush: JLL packages)
+        hist = [dict(h) for h in data["history_file"]]
     data["history"] = hist
     if pid in NO_DISTRIBUTIONS:
         for y in data["years"]:
@@ -279,6 +281,8 @@ def main():
         if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json"):
             continue
         snap = json.loads(f.read_text())
+        if not isinstance(snap, dict):   # helper lists such as debt_senior.json
+            continue
         if snap.get("kind") == "stacking":
             fix_stacking(snap)
         elif snap.get("kind") == "forecast":

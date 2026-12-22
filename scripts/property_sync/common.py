@@ -42,6 +42,9 @@ PROPERTIES = [
      "folder": "2.1 FMC Property Management/1700 East Putnam, Greenwich", "budget_dir": "1700"},
     {"id": "recxF4R64gbb5Sowj", "name": "575 Broadway", "yardi": "p0000006",
      "folder": "2.1 FMC Property Management/575 Broadway", "budget_dir": "575"},
+    # 41 Flatbush: First Mile is asset manager only; JLL keeps the books (no Yardi sync) – refresh by hand
+    {"id": "rec5piW2SopCp4Z1b", "name": "41 Flatbush", "yardi": None,
+     "folder": "2.1 FMC Property Management/41 Flatbush", "budget_dir": None},
     {"id": "recRBRiverCentr01", "name": "Red Bank - River Center", "yardi": "p0000008",
      "folder": "2.1 FMC Property Management/Red Bank - 1 River Centre", "budget_dir": None},
     {"id": "prop_deforest", "name": "1 & 25 Deforest Ave", "yardi": None,

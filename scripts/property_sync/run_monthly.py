@@ -178,7 +178,7 @@ def cmd_pdfs(_):
         dest = None
     try:  # combined PDF also filed for the exec team (Morris 2026-12-21)
         base = dropbox_root() / EXEC_SNAP_PARENT
-        rep = sorted(base.glob("10. Property*"))   # "10. Property Repoering & Cash Planning" (matched loosely in case it is renamed)
+        rep = sorted(base.glob("10. Property*"))   # "10. Property Reporting & Cash Planning" (matched loosely in case it is renamed)
         exec_dir = (rep[0] if rep else base / "10. Property Reporting & Cash Planning") / "Portfolio Monthly Snapshots"
         exec_dir.mkdir(parents=True, exist_ok=True)
         issued = dt.date(y + (m == 12), m % 12 + 1, 1)   # sent the month after the books month, as the PDF header says
@@ -310,7 +310,7 @@ def preflight_gaps(y, m):
                          "AppFolio distribution batch for the month (or tell me nothing was paid)"))
     for p in PROPERTIES:
         r = fc.get(p["id"])
-        if r and not r.get("uw") and p["id"] != "recxF4R64gbb5Sowj":   # 575: asset management only, no acquisition UW
+        if r and not r.get("uw") and p["id"] not in ("recxF4R64gbb5Sowj", "rec5piW2SopCp4Z1b"):   # 575, 41 Flatbush: asset management only, no acquisition UW
             gaps.append((p["name"], "no closing underwriting on file to compare against", "the at-closing UW model in the property's UW folder"))
     return gaps
 
