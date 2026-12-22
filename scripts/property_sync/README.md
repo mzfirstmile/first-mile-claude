@@ -112,15 +112,19 @@ Five years: current year → current + 4.
 ```
 Signs: cash in positive, cash out negative (as in the workbooks).
 
-## Monthly run (scheduled task, 15th + recheck on the 20th)
+## Monthly run (scheduled task, 15th, then daily from the 20th until the month goes out)
 
-1. `python3 run_monthly.py should-run` — stop on `skip`.
+1. `python3 run_monthly.py should-run` — stop on `skip` (before the 15th, 16th–19th after a first
+   pass, month done, or already sent to the partners). The daily check ends with the calendar month:
+   from the 1st the target is the next month.
 2. `python3 run_monthly.py gl` — loads approved budgets + every closed month it can find
    (`sync_gl.py --commit`), and records per property whether last month is closed.
    On the 20th only the properties still open are re-synced.
 3. `python3 run_monthly.py preflight` — exit code 2 = inputs are missing (books, balance
    sheet, budget, distributions, closing UW); it has emailed Morris the list. Stop there and
    report; build only after he fixes them or replies to go ahead (`--ignore` to override).
+   It emails him only when something new is missing, plus a reminder every 5 days. His reply shows
+   up in `feedback.py pending`; only a clear go-ahead from mz@ for that month counts.
 4. Refresh the snapshots for every property (Deforest + the Metropolitans have no Yardi
    books — refresh from their UW / rent roll / cash files only):
    - Re-read the newest stacking plan, ongoing UW, cash flow workbook, rent roll,
@@ -161,8 +165,7 @@ Signs: cash in positive, cash out negative (as in the workbooks).
 6. `python3 run_monthly.py email --partners` — goes to Morris, Ricky, Toby and Stanley
    only once `partners_approved: true` is in `~/fm-jobs/property-sync/state.json`
    (set it only on Morris's say-so); until then Morris gets a review copy.
-   Send only when last month is closed for every property with Yardi books, on the 15th and on
-   the 20th alike (Morris 2026-12-22). If one isn't, ask him first: `preflight` emails him the
+   Send only when last month is closed for every property with Yardi books, on every run (Morris 2026-12-22). If one isn't, ask him first: `preflight` emails him the
    question and `email` refuses to send (exit 2) until he says go ahead (`--ignore-open`).
    The email itself no longer lists closed-through months.
 6. `python3 run_monthly.py done --note "…"`.

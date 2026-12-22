@@ -11,7 +11,7 @@
                                               #   AND state.partners_approved is true
   python3 run_monthly.py done [--note "…"]    # mark the month finished, log property_sync_runs
 
-Schedule: the 15th (first pass) and the 20th (recheck — only properties whose prior month
+Schedule: the 15th (first pass), then daily from the 20th until the month goes out (recheck — only properties whose prior month
 wasn't closed on the 15th are re-synced). If a month still isn't closed, nothing is sent until Morris says so.
 State: ~/fm-jobs/property-sync/state.json.
 """
@@ -71,12 +71,13 @@ def cmd_should_run(_):
         print("skip  before the 15th"); return
     if s.get("status") == "done":
         print("skip  already done for", tkey(y, m)); return
+    if (s.get("emailed") or {}).get("to") == "partners":
+        print("skip  already sent to the partners for", tkey(y, m)); return
     if today.day < 20:
         if s.get("first_pass"):
             print("skip  first pass done; recheck on the 20th"); return
         print("run   first pass for", tkey(y, m)); return
-    if s.get("recheck"):
-        print("skip  recheck already ran"); return
+    # from the 20th: every day until the month goes out (Morris 2026-12-22)
     print("recheck  open:", ",".join(s.get("open", [])) or "none", "(also finishes the month if the 15th was missed)")
 
 
@@ -328,8 +329,16 @@ def cmd_preflight(a):
     y, m = target_month()
     gaps = preflight_gaps(y, m)
     st = load_state(); s = st.setdefault(tkey(y, m), {})
-    s["preflight"] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "gaps": gaps}
-    if gaps and not a.no_email:
+    now, old = dt.datetime.now(), s.get("preflight") or {}
+    asked = old.get("asked", [])          # gaps Morris has already been emailed about this month
+    asked_at = old.get("asked_at")
+    s["preflight"] = {"at": now.isoformat(timespec="seconds"), "gaps": gaps, "asked": asked, "asked_at": asked_at}
+    # the job runs daily from the 20th: email only for something new, then a reminder every 5 days
+    due = not asked_at or now - dt.datetime.fromisoformat(asked_at) >= dt.timedelta(days=5, hours=-2)
+    new = [g for g in gaps if list(g[:2]) not in asked]
+    if gaps and not a.no_email and not a.ignore and not new and not due:
+        print(f"already asked Morris on {asked_at[:10]}; no new email")
+    elif gaps and not a.no_email and not a.ignore:
         rows = "".join(f"<tr><td>{n}</td><td>{w}</td><td>{h}</td></tr>" for n, w, h in gaps)
         html = (f"<p>Before I build the {dt.date(y, m, 1):%B %Y} property snapshots, these inputs are missing. "
                 "Reply here once they're in Dropbox (or tell me to go ahead without them, or that a property paid nothing) "
@@ -337,7 +346,7 @@ def cmd_preflight(a):
                 '<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px">'
                 f"<tr><th>Property</th><th>Missing</th><th>Where it should come from</th></tr>{rows}</table>")
         send_email(MORRIS, f"Property audit — missing inputs for the {dt.date(y, m, 1):%B %Y} snapshots", html + SIGNATURE)
-        s["preflight"]["emailed"] = True
+        s["preflight"].update(emailed=True, asked=[list(g[:2]) for g in gaps], asked_at=now.isoformat(timespec="seconds"))
     save_state(st)
     print(json.dumps({"target": tkey(y, m), "gaps": gaps}, indent=1))
     sys.exit(2 if gaps and not a.ignore else 0)
