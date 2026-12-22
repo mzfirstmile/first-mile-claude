@@ -119,6 +119,10 @@ def main():
                 old = cur.get(p["id"]) or {}
                 if old.get("year") == r["year"] and abs((old.get("noi") or 0) - r["noi"]) < 1:
                     r = {**old, **r}            # same workbook figure: keep hand-set free rent / narrative
+                elif old.get("year") == r["year"] and old.get("changes"):
+                    r["changes"] = old["changes"]
+                    print(f"  CHECK {p['name']}: workbook NOI changed; confirm it does not already include: "
+                          + "; ".join(c["reason"] for c in old["changes"]))
                 if "revenue" not in r:
                     print(f"  {p['name']}: no TOTAL INCOME found in {f.name}; NOI only — check revenue")
                 cur[p["id"]] = r

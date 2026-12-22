@@ -147,6 +147,10 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
             if y["year"] == ov["year"]:
                 y["noi_budget"] = y.get("noi")
                 y["revenue"], y["opex"], y["noi"] = ov["revenue"], ov["opex"], ov["noi"]
+                for c in ov.get("changes") or []:   # leasing assumptions changed after the workbook was saved
+                    y["revenue"] = round(y["revenue"] + (c.get("revenue") or 0), 2)
+                    y["opex"] = round(y["opex"] + (c.get("opex") or 0), 2)
+                    y["noi"] = round(y["noi"] + (c.get("revenue") or 0) - (c.get("opex") or 0), 2)
                 y["basis"] = "cash flow forecast"
                 if ov.get("free_rent") is not None:
                     y["free_rent_override"] = ov["free_rent"]

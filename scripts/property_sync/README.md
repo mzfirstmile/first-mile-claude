@@ -195,6 +195,16 @@ If the source stacking plan shows a suite as leased and there is no lease or ame
 
 - **61 S Paramus Suite 580 (Pronomics expansion, 4,105 SF, $44.00):** amendment not signed as of 12/22/26, but Morris says it is basically a done deal, just waiting for signature (kept as a rent note on the suite; remove it once signed). Keep it leased and contractual.
 
+## Changing a leasing assumption (Morris 2026-12-22: the underwriting, the PDFs and the website must tie)
+
+1. Save a new version of the ongoing underwriting (never overwrite the last one; it may be open in Excel) and calculate it in Excel.
+2. Next year: add the rent change to `changes` on the property's entry in `next_year_cf.json` ({reason, revenue, opex}); it sits on top of the accounting workbook and survives refreshes. If the workbook's NOI later changes, `cf_next_year.py` prints CHECK: drop the change once the workbook includes it.
+3. Update the TI/LC projects in the forecast file and `capex_status.json` (same names), next year's `tilc`, the NOI / TI / commission lines of the cash plan, `free_rent.json`, the out-years, returns and narratives from the new version.
+4. Run finalize, push, pdfs, and rebuild the 2027 cash forecast PDF (`tools/cash_forecast_2027.py` in the job folder).
+5. Tie out: the change in next-year distributable cash must equal the change in the underwriting's levered cash flow, and out-year NOI must match to the dollar.
+
+- **61 S Paramus, Osaic (suite 425):** assume it renews the full 15,638 SF from 7/1/27 (UW v6). The accounting workbook and approved budget still show half renewed and half re-leased.
+
 ## 41 Flatbush (added 2026-12-22)
 
 Asset management only, like 575 Broadway: no distributions, RoE or closing underwriting. JLL keeps the
