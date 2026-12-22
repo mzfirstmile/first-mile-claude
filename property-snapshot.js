@@ -40,6 +40,18 @@
   .ps-s .m span{white-space:nowrap}
   .ps-s .r{font-size:11px;font-weight:700;white-space:nowrap}
   .ps-s .tag{position:absolute;bottom:3px;right:4px;font-size:8.5px;font-weight:700;text-transform:uppercase;background:rgba(255,255,255,.8);color:#0e5a4c;border-radius:3px;padding:0 3px}
+  /* below-grade floors: a thin band */
+  .ps-floor.ps-slim{flex:none!important;min-height:0!important;height:26px}
+  .ps-slim .ps-flabel{flex-direction:row;gap:3px;font-size:10px}.ps-slim .ps-flabel small{font-size:8px}
+  .ps-slim .ps-s{flex-direction:row!important;align-items:center;gap:8px;padding:1px 6px!important;white-space:nowrap}
+  .ps-slim .ps-s .t,.ps-slim .ps-s .x,.ps-slim .ps-s .r,.ps-slim .ps-s .m{font-size:10px!important}
+  .ps-slim .ps-s .t{display:block;flex-shrink:1;min-width:0;white-space:nowrap;text-overflow:ellipsis}
+  .ps-slim .ps-s .tag{position:static;align-self:center}
+  @container (max-width:92px){.ps-slim .ps-s .m,.ps-slim .ps-s .r{display:none}}
+  .ps-dense .ps-s{display:block;padding:3px 6px;line-height:1.15}
+  .ps-dense .ps-s .x,.ps-dense .ps-s .r{display:inline-block;margin-right:8px}
+  .ps-dense .ps-slim .ps-s{display:flex}
+  @container (max-width:92px){.ps-dense .ps-s .m span{display:inline!important}.ps-dense .ps-s .m span:last-child{margin-left:4px}}
   /* narrow suites: smaller type, suite # and SF on their own lines; the LXD line is never cut */
   @container (max-width:92px){.ps-s .t{font-size:10px!important;line-height:1.12;-webkit-line-clamp:3}.ps-s .x,.ps-s .r{font-size:10px!important}.ps-s .m{font-size:9px}.ps-s .m span{display:block}.ps-s .m .dot{display:none}.ps-s .tag{position:static;align-self:flex-start}}
   @container (max-width:54px){.ps-s .t{font-size:8.5px!important}.ps-s .x,.ps-s .r{font-size:9px!important}.ps-s .x i{display:none}.ps-s .m{font-size:8px}}
@@ -133,9 +145,11 @@
         const bl = (b.floors || []).reduce((a, f) => a + (f.suites || []).filter(s => s.status !== 'vacant').reduce((x, s) => x + (+s.sf || 0), 0), 0);
         h += `<div class="ps-bldg"><span>${esc(b.name)}</span><span class="ps-sub">${bs ? pct(bl / bs, 0) : '—'} occupied · ${sf(bl)} / ${sf(bs)} SF</span></div>`;
       }
-      h += `<div class="ps-floors">`;
+      // tall buildings on the printed page: LXD, rent and suite share lines so nothing spills into the next floor
+      h += `<div class="ps-floors${opts.compact && !twoCol && (b.floors || []).length > 8 ? ' ps-dense' : ''}">`;
       (b.floors || []).forEach(f => {
-        h += `<div class="ps-floor" style="min-height:${opts.compact ? 54 : 64}px"><div class="ps-flabel">${esc(f.floor)}${f.rsf ? `<small>${sf(f.rsf)}</small>` : ''}</div><div class="ps-suites">`;
+        const slim = /^(LL|B|BL|C|SC|bsmt|basement|lower|cellar|sub)\b/i.test(String(f.floor || '').trim());   // below grade: a thin band, one line per suite
+        h += `<div class="ps-floor${slim ? ' ps-slim' : ''}" style="min-height:${slim ? 0 : opts.compact ? 54 : 64}px"><div class="ps-flabel">${esc(f.floor)}${f.rsf ? `<small>${sf(f.rsf)}</small>` : ''}</div><div class="ps-suites">`;
         const n = (f.suites || []).length, minW = `min(${opts.compact ? 50 : 76}px, calc((100% - ${(n - 1) * 3}px) / ${n || 1}))`;
         (f.suites || []).forEach(s => {
           const c = bucket(s, cur), signed = s.status === 'signed';
@@ -173,7 +187,7 @@
     const d = (fc && fc.data) || {};
     const hist = (d.history || []).map(h => ({ ...h, _hist: true, basis: 'actual' }));
     const ys = (d.years || []).slice().sort((a, b) => a.year - b.year);
-    return { d, cols: hist.concat(ys) };
+    return { d, cols: hist.concat(ys).filter(c => !c.stub) };   // under 3 months owned: not shown
   }
   function forecastHTML(fc, opts = {}) {
     injectCss();
@@ -229,8 +243,11 @@
       <tr><td>Year-end occupancy</td>${cols.map(c => {
         let v = c.occupancy_pct; if (c._hist && v == null) { const o = (d.occupancy_history || []).find(x => x.year === c.year); v = o && o.occupancy_pct; }
         return `<td class="${c._hist ? 'hist' : ''}">${pct(v)}</td>`; }).join('')}</tr>
+      ${cols.some(c => c.yield_on_cost != null) ? `${row('Total cost to date (purchase + capital + TI/LC)', 'cost_basis')}
+      <tr><td>Stabilized unlevered yield on cost</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.yield_on_cost == null ? '—' : pct(c.yield_on_cost)}</td>`).join('')}</tr>` : ''}
+      ${cols.some(c => c.reserve_balance != null) ? row('Leasing &amp; capital reserve balance at year-end', 'reserve_balance') : ''}
     </tbody></table>`;
-    const narr = (d.years || []).filter(y => y.narrative);
+    const narr = (d.years || []).filter(y => y.narrative && !y.stub);
     if (narr.length && !opts.noNarrative)
       h += `<ul class="ps-narr">${narr.map(y => `<li><b>${y.year}</b> ${esc(y.narrative)}</li>`).join('')}</ul>`;
     const foot = [];
@@ -243,6 +260,8 @@
       foot.push(`Return on equity = operating distributions after the asset management fee ÷ the equity basis. The basis starts at ${fmtM(eb.amount)} contributed equity${eb.label ? ' (' + esc(eb.label) + ')' : ''} and falls from the year after equity is returned at a refinance or parcel sale; those proceeds are not counted in the return.${cols.some(c => c.distribution_projected) ? ' “proj” = operating cash flow in the underwriting, not an approved distribution.' : ''}`);
       (eb.notes || []).forEach(n => foot.push(`<b>${esc(n)}</b>`));
     }
+    if (d.reserve_note) foot.push(`Reserve balance: ${esc(d.reserve_note)}`);
+    if (d.cost_note) foot.push(`Yield on cost = NOI with free rent added back ÷ total cost to the end of that year. ${esc(d.cost_note)}`);
     if (d.uw_label) foot.push(`Out-years: ${esc(d.uw_label)}${d.adjustments && d.adjustments.length ? `, adjusted for ${d.adjustments.length} lease change${d.adjustments.length > 1 ? 's' : ''} since it was saved` : ''}.`);
     if (uo && uo.irr != null) foot.push(`Underwriting at closing (${esc(uo.label || uo.file || '')}): ${pct(uo.irr)} IRR, ${(+uo.emx || 0).toFixed(2)}x${uo.equity ? ' on ' + fmtM(uo.equity) + ' equity' : ''}${d.returns && d.returns.irr != null ? ` — now projected ${pct(d.returns.irr)} / ${(+d.returns.emx || 0).toFixed(2)}x (${d.returns.irr >= uo.irr ? '+' : ''}${((d.returns.irr - uo.irr) * 100).toFixed(1)} pts IRR)` : ''}.`);
     if (d.returns && d.returns.irr != null) foot.push(`${esc(d.returns.label || 'Projected')} returns: ${pct(d.returns.irr)} IRR, ${(+d.returns.emx || 0).toFixed(2)}x${d.returns.equity ? ' on ' + fmtM(d.returns.equity) + ' equity' : ''}.`);
@@ -262,7 +281,7 @@
     const cur = new Date((fc && fc.as_of) || Date.now()).getFullYear();
     const list = [...pts.entries()].sort((a, b) => a[0] - b[0]);
     if (!list.length) return `<div class="ps-sub">No occupancy history yet.</div>`;
-    const W = opts.width || 420, H = opts.height || 150, pad = 22, bw = Math.min(46, (W - pad * 2) / list.length - 8);
+    const W = opts.width || 420, H = opts.height || 150, pad = 30, bw = Math.min(46, (W - pad * 2) / list.length - 8);
     const min = Math.max(0, Math.floor(Math.min(...list.map(([, p]) => p.v)) * 10 - 1) / 10);
     const y = v => H - 20 - (v - min) / (1 - min) * (H - 44);
     let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block" font-family="inherit">`;
@@ -459,6 +478,8 @@
   .rp-page table.ps-t th,.rp-page table.ps-t td{padding:3px 8px}
   .rp-page .rp-cash table.ps-t th,.rp-page .rp-cash table.ps-t td{padding:1.5px 8px}
   .rp-page table.ps-t .ps-note{font-size:10px;line-height:1.2}
+  .rp-page .rp-cf table.ps-t td{padding:1px 8px}.rp-page .rp-cf .ps-narr li{line-height:1.22;margin:0}
+  .rp-foot span:last-child{white-space:nowrap;margin-left:.2in}
   .rp-page .ps-pill{font-size:8.5px}
   .rp-page .ps-narr li{font-size:11px;line-height:1.3;margin:1px 0}
   .rp-page .ps-foot,.rp-page .ps-wrap > .ps-sub:last-child{font-size:9px;line-height:1.25}
@@ -524,7 +545,7 @@
         </div></div>${foot(1)}</div>`;
     const p2 = `<div class="rp-page">${head('Annual cash flow, 5-year NOI forecast & capital plan')}
       <div class="rp-body" style="grid-template-rows:auto 1fr">
-        <div class="rp-box"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget or latest cash-flow forecast, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
+        <div class="rp-box rp-cf"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget or latest cash-flow forecast, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
         <div class="rp-small" style="display:grid;grid-template-columns:1.25fr 1fr;gap:.18in;min-height:0">
           <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc, { compact: true })}</div>
           <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? splitPlan(planRows(cash.data, fc) + (cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : '')) : '<div class="ps-sub">No next-year cash plan on file.</div>'}
@@ -549,6 +570,8 @@
         if(r[0].className==='k') bad.push('subtotal separated from its section: '+t(r[0]));
         if(r[r.length-1].className==='sec') bad.push('section header alone at the bottom: '+t(r[r.length-1])); });
       p.querySelectorAll('td,th,h3').forEach(function(e){ if(e.scrollWidth-e.clientWidth>3&&getComputedStyle(e).overflow!=='visible'&&e.clientWidth) bad.push('text cut: '+t(e)); });
+      p.querySelectorAll('.ps-floor').forEach(function(f){ var bot=f.getBoundingClientRect().bottom;
+        f.querySelectorAll('.ps-s').forEach(function(e){ if(e.getBoundingClientRect().bottom>bot+2||e.scrollHeight-e.clientHeight>3) bad.push('suite spills out of its floor: '+t(e)); }); });
       p.setAttribute('data-layout',JSON.stringify({page:name,zoom:fz,problems:bad}));
     });
   })()</`+`script>`;

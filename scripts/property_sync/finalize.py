@@ -144,6 +144,58 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
             y["roe"] = roe_of(y["distribution"] - (y.get("distribution_capital") or 0) - (y.get("amf") or 0), y)
 
 
+def owned_months(acquired, year):
+    """Months owned in `year`, from data.acquired ('2023-12-28', '2026-11' or '2021')."""
+    p = [int(x) for x in str(acquired).split("-")]
+    if len(p) == 1 or p[0] < year:
+        return 12
+    if p[0] > year:
+        return 0
+    return 12 - p[1] + (32 - (p[2] if len(p) > 2 else 1)) / 31
+
+
+def apply_stub_cost_reserve(data, extra):
+    """Stub years (under 3 months owned) are not shown (Morris 2026-12-22). Then yield on cost =
+    (NOI + free rent) / purchase cost plus all capital and TI/LC through that year, and the year-end
+    leasing & capital reserve balance. Inputs: work folder cost_reserve.json."""
+    acq = data.get("acquired")
+    if acq:
+        data["history"] = [h for h in data.get("history", []) if owned_months(acq, h["year"]) >= 3]
+        for y in data["years"]:
+            y.pop("stub", None)
+            if owned_months(acq, y["year"]) < 3:
+                y["stub"] = True
+    rows = data.get("history", []) + data["years"]
+    for r in rows:
+        for k in ("cost_basis", "yield_on_cost", "reserve_balance"):
+            r.pop(k, None)
+    data["cost_note"], data["reserve_note"] = extra.get("cost_note"), extra.get("reserve_note")
+    cap = {int(k): v for k, v in (extra.get("capital") or {}).items()}   # closed years: {capex, tilc}
+    for h in data.get("history", []):
+        for k in ("capex", "tilc"):
+            h.pop(k, None)
+        h.update(cap.get(h["year"], {}))
+    for r in rows:
+        v = (extra.get("reserve_balance") or {}).get(str(r["year"]))
+        if v is not None:
+            r["reserve_balance"] = v
+    cost = extra.get("purchase_cost")
+    if not cost:
+        return
+    adj = {int(k): v for k, v in (extra.get("cost_adjust") or {}).items()}   # e.g. a parcel sold
+    first = extra.get("cost_from") or min([r["year"] for r in rows] + list(cap))
+    by = {r["year"]: r for r in rows}
+    known = True
+    for yr in range(first, max(by) + 1):
+        r = by.get(yr) or cap.get(yr) or {}
+        known = known and r.get("tilc") is not None and r.get("capex") is not None   # a gap makes later totals unreliable
+        cost += (r.get("capex") or 0) + (r.get("tilc") or 0) + adj.get(yr, 0)
+        if known and yr in by:
+            r["cost_basis"] = round(cost, 2)
+            if r.get("noi") is not None and owned_months(acq, yr) >= 12:
+                r["yield_on_cost"] = round((r["noi"] + (r.get("free_rent") or 0)) / cost, 4)
+
+
 def roe_of(net, row):
     b = row.get("equity_basis")
     return round(net / b, 4) if b else None   # None = all equity already returned
@@ -318,9 +370,12 @@ def main():
     cx_map = json.loads((d / "capex_status.json").read_text()) if (d / "capex_status.json").exists() else {}
     # pnl_history.json {pid: {acquired, years: {year: {revenue, opex, noi, pnl_source, partial?}}}}
     pnl_map = json.loads((d / "pnl_history.json").read_text()) if (d / "pnl_history.json").exists() else {}
+    # cost_reserve.json {pid: {purchase_cost, cost_from?, cost_adjust?, capital: {closed year: {capex, tilc}},
+    # cost_note, reserve_balance: {year: $}, reserve_note}}
+    cr_map = json.loads((d / "cost_reserve.json").read_text()) if (d / "cost_reserve.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json"):
             continue
         snap = json.loads(f.read_text())
         if not isinstance(snap, dict):   # helper lists such as debt_senior.json
@@ -333,6 +388,7 @@ def main():
             if snap["property_id"] in RESERVE_POLICY:
                 for m in apply_reserve_policy(snap, d, RESERVE_POLICY[snap["property_id"]]):
                     print("RESERVES:", m)
+            apply_stub_cost_reserve(snap["data"], cr_map.get(snap["property_id"], {}))
         else:
             continue
         f.write_text(json.dumps(snap, indent=1))

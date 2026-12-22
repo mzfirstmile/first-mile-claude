@@ -284,3 +284,14 @@ Morris's approval (`partners_approved`).
   is built from `iw_investors` (contact_name, country) and the positions; edit those records, not the PDF.
 - `maturity_note` on a senior loan prints beside its maturity date and as a `*` footnote on page 1. Use it when
   the documents disagree, and clear it once the signed note is on file.
+
+## Cost to date, yield on cost, reserve balance, years shown (Morris 2026-12-22)
+`cost_reserve.json` in the work folder drives three rows under occupancy (`finalize.py apply_stub_cost_reserve`):
+`{property_id: {purchase_cost, cost_from?, cost_adjust?: {year: $}, capital: {closed year: {capex, tilc}}, cost_note, reserve_balance: {year: $}, reserve_note}}`
+- **Total cost to date** = purchase cost on the books + every year's capital projects and TI/LC. `cost_from` starts it in a later year, `cost_adjust` handles a sold parcel or spend outside the table. Accumulation stops at a year with no capital figure.
+- **Stabilized unlevered yield on cost** = NOI with free rent added back / total cost to date. Only for years owned all 12 months.
+- **Reserve balance at year-end**: a refinance holdback for leasing must be drawn in the years the leasing cost falls, through `reserve_draw`.
+- **Closed-year capital** comes from the year-end budget comparisons (accounts 7100, 7150, 7250, 7300) or the balance sheet. No report found = blank, never estimated.
+- **Years shown**: none before closing, none with under 3 full months of ownership (`owned_months`; such a current year is flagged `stub` and hidden).
+- Below-grade floors (LL, B, cellar) are a thin one-line band; buildings over 8 floors use the dense layout in the PDF. The layout check also fails when a suite spills out of its floor.
+- The same rows sit in the ongoing underwriting files: Current Returns Summary (61 S, Plaza), Summary (Red Bank), Annual CF row 4 + Corrections tab (1700), Assumptions (575, reserves only).
