@@ -223,7 +223,8 @@
     const distRow = noDist ? '' :
       `<tr><td>Asset mgmt fee paid</td>${cols.map(c => { const v = amfOf(c); return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + tag(c)}</td>`; }).join('')}</tr>
       <tr class="d"><td>Distributed to investors (net of the fee)</td>${cols.map(c => { const v = netOf(c); return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + tag(c)}</td>`; }).join('')}</tr>
-      ${d.equity_basis ? `${cols.some(c => c.equity_returned) ? row('&nbsp;&nbsp;Equity returned (refinance / parcel sale)', 'equity_returned') : ''}
+      ${d.equity_basis ? `${cols.some(c => c.equity_returned) ? row(`&nbsp;&nbsp;Equity returned (refinance / ${cols.some(c => c.sale_net) ? 'property sale' : 'parcel sale'})`, 'equity_returned') : ''}
+      ${cols.some(c => c.sale_net) ? row('&nbsp;&nbsp;Net sale proceeds (after loan payoff and costs)', 'sale_net') : ''}
       ${cols.some(c => c.equity_added) ? row('&nbsp;&nbsp;Equity added (cash shortfall)', 'equity_added') : ''}
       ${row('&nbsp;&nbsp;Equity basis (start of year)', 'equity_basis')}
       <tr><td>&nbsp;&nbsp;Return on equity</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.roe == null ? (c.equity_basis === 0 ? 'returned' : '—') : pct(c.roe) + (c.roe_ytd ? ' <span class="ps-pill">YTD</span>' : '')}</td>`).join('')}</tr>` : ''}`;
@@ -259,7 +260,7 @@
     if (cols.some(c => c.free_rent)) foot.push('Free rent = rent concessions in the books / budget (closed and budget years) or the abatements in the underwriting file (out-years); ANOI adds it back.');
     if (d.equity_basis) {
       const eb = d.equity_basis;
-      foot.push(`Return on equity = operating distributions after the asset management fee ÷ the equity basis. The basis starts at ${fmtM(eb.amount)} contributed equity${eb.label ? ' (' + esc(eb.label) + ')' : ''} and falls from the year after equity is returned at a refinance or parcel sale; those proceeds are not counted in the return.${cols.some(c => c.distribution_projected) ? ' “proj” = operating cash flow in the underwriting, not an approved distribution.' : ''}`);
+      foot.push(`Return on equity = operating distributions after the asset management fee ÷ the equity basis. The basis starts at ${fmtM(eb.amount)} contributed equity${eb.label ? ' (' + esc(eb.label) + ')' : ''} and falls from the year after equity is returned at a refinance or sale; those proceeds are not counted in the return.${cols.some(c => c.distribution_projected) ? ' “proj” = operating cash flow in the underwriting, not an approved distribution.' : ''}`);
       (eb.notes || []).forEach(n => foot.push(`<b>${esc(n)}</b>`));
     }
     if (d.reserve_note) foot.push(`Reserve balance: ${esc(d.reserve_note)}`);
@@ -435,7 +436,7 @@
     const fc = snap.forecast, cash = snap.cash;
     return `<div class="ps-wrap ps-grid">
       <div class="ps-card"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
-        <h4 style="margin:0">Annual cash flow &amp; 5-year forecast</h4>
+        <h4 style="margin:0">Annual cash flow &amp; forecast</h4>
         <span class="ps-sub">${fc ? 'Updated ' + esc(fc.as_of) + (fc.data && fc.data.uw_source ? ' · ' + esc(fc.data.uw_source) : '') : ''}</span></div>
         <div style="overflow-x:auto;margin-top:6px">${forecastHTML(fc)}</div></div>
       <div class="ps-grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
@@ -545,7 +546,7 @@
           <div class="rp-box"><h3>Occupancy at year end</h3>${occupancyChart(fc, st, { width: 440, height: 170 })}</div>
           <div class="rp-box rp-cash" style="flex:1;overflow:hidden"><h3>Cash &amp; reserves</h3>${cashHTML(cash, { compact: true })}</div>
         </div></div>${foot(1)}</div>`;
-    const p2 = `<div class="rp-page">${head('Annual cash flow, 5-year NOI forecast & capital plan')}
+    const p2 = `<div class="rp-page">${head('Annual cash flow, NOI forecast & capital plan')}
       <div class="rp-body" style="grid-template-rows:auto 1fr">
         <div class="rp-box rp-cf"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget or latest cash-flow forecast, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
         <div class="rp-small" style="display:grid;grid-template-columns:1.25fr 1fr;gap:.18in;min-height:0">

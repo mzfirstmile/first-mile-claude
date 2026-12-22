@@ -99,7 +99,7 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
         if y.get("amf_override") is not None:   # cash-constrained year: fee actually payable (rest deferred)
             y["amf"] = y["amf_override"]
     for r in data.get("history", []) + data["years"]:
-        for k in ("roe", "roe_ytd", "equity_basis", "equity_returned", "equity_added"):
+        for k in ("roe", "roe_ytd", "equity_basis", "equity_returned", "equity_added", "sale_net"):
             r.pop(k, None)
     for y in data["years"]:
         if y.pop("distribution_projected", None):
@@ -125,6 +125,9 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
             if extra:
                 rows[yr]["equity_added"] = extra
         basis = max(0.0, basis - ret + extra)
+    sale = eq.get("sale")   # {year, net}: planned sale of the whole property; the forecast stops at that year
+    if sale and sale["year"] in rows:
+        rows[sale["year"]]["sale_net"] = sale["net"]
     ytd = data.get("distributed_ytd")
     for y in data["years"]:   # no distribution plan yet: project it from the underwriting's operating cash flow
         if y["year"] > cur and y["year"] in op_cash and y.get("distribution") is None:
