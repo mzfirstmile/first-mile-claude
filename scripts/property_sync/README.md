@@ -295,3 +295,16 @@ Morris's approval (`partners_approved`).
 - **Years shown**: none before closing, none with under 3 full months of ownership (`owned_months`; such a current year is flagged `stub` and hidden).
 - Below-grade floors (LL, B, cellar) are a thin one-line band; buildings over 8 floors use the dense layout in the PDF. The layout check also fails when a suite spills out of its floor.
 - The same rows sit in the ongoing underwriting files: Current Returns Summary (61 S, Plaza), Summary (Red Bank), Annual CF row 4 + Corrections tab (1700), Assumptions (575, reserves only).
+
+## "<year> Actual + Budget" tab in the ongoing underwriting files (Morris 2026-12-22)
+
+Every ongoing underwriting file carries a tab with this year's books by account: one column per month, closed
+months = actual, open months = budget, then year to date, total, original budget and variance. 61 S and Paramus
+Plaza: the current-year column of the annual cash flow reads from the tab. 575 calls it "2026 Actuals". Red Bank
+is by quarter (Paramount reports quarterly). 1700 and 340 keep their own projection and show the difference.
+61 S also has "2026 vs 2027 NOI" (bridge + every account, one-time projects split out).
+
+- Refresh it with each monthly close: move the new month from budget to actual, then check that the tab's NOI equals the site.
+- First built with `~/fm-jobs/property-sync/tools/uw_tabs/` (`run.py`, `t.py`; writes the sheet into the xlsx
+  package so charts survive, then Excel recalculates it; the paths point at a temporary folder, change them first).
+- Not covered: Deforest (first full close pending), the two Metropolitan properties and 41 Flatbush (no monthly books on file).
