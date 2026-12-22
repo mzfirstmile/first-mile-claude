@@ -155,6 +155,18 @@ Signs: cash in positive, cash out negative (as in the workbooks).
      The work folder is `~/fm-jobs/property-sync/work/` (investor data — never the repo). Asset management fees come from the Investor Waterfalls
      ledger, which is loaded from `0.2 FMC Executive/4. Accounting/First Mile Monthly Distro
      Checklist.xlsx` — if that file changed since the last import, update the ledger first.
+   - **Equity basis and return on equity** (Morris 2026-12-22), `equity.json` per property:
+     `{amount, label, share, returned:{year:amt}, added:{year:amt}, operating_cash:{year:amt}, notes:[...]}`.
+     The basis starts at contributed equity, falls the year AFTER equity comes back at a refinance or parcel
+     sale (`returned`) and rises for a shortfall funded with new equity (`added`). RoE = operating distributions
+     after the asset management fee / basis at the start of the year. `operating_cash` = the underwriting's
+     cash flow before the fee; finalize.py uses it (x `share`) for future years with no distribution plan and
+     tags them "proj". `returned` / `added` are already at the share shown. `notes` are the refinance footnotes:
+     NOI, cap rate, value, loan-to-value, new loan, payoff, fee, holdback, equity returned.
+     Every month, when the ongoing underwriting changes: copy its equity rows, cash flow and refinance inputs
+     here, and tie basis and RoE to the file. New refinance or parcel sale = new entry + footnote.
+   - Next-year commissions, recoveries and NOI also sit in `<pid>_cash.json` (`next_year.lines`): change them
+     together with the forecast, `capex_plan`, `capex_status.json` and the cash-flow PDF.
    - Audit while refreshing: anything that doesn't tie (cash forecast vs balance sheet / GL,
      a capital item paid and still planned, a missing project) goes in a "Property audit —
      <Month>" email to Morris + Anthony (aalapatt@) with the numbers on both sides.

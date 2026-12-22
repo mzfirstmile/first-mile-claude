@@ -203,11 +203,14 @@
       if (c.year === cur && ytd && ytd.amount != null) return ytd.amount - (ytd.amf_included || 0);
       return c.distribution == null ? null : c.distribution - (c.amf || 0);
     };
-    const tag = c => !c._hist && c.year === cur && ytd ? ' <span class="ps-pill">YTD</span>' : (!c._hist ? ' <span class="ps-pill">plan</span>' : '');
+    const tag = c => c._hist ? '' : ` <span class="ps-pill">${c.year === cur && ytd ? 'YTD' : c.distribution_projected ? 'proj' : 'plan'}</span>`;
     const distRow = noDist ? '' :
       `<tr><td>Asset mgmt fee paid</td>${cols.map(c => { const v = amfOf(c); return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + tag(c)}</td>`; }).join('')}</tr>
       <tr class="d"><td>Distributed to investors (net of the fee)</td>${cols.map(c => { const v = netOf(c); return `<td class="${c._hist ? 'hist' : ''}">${v == null ? '—' : fmtK(v) + tag(c)}</td>`; }).join('')}</tr>
-      ${d.equity_basis ? `<tr><td>&nbsp;&nbsp;Return on equity</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.roe == null ? '—' : pct(c.roe) + (c.roe_ytd ? ' <span class="ps-pill">YTD</span>' : '')}</td>`).join('')}</tr>` : ''}`;
+      ${d.equity_basis ? `${cols.some(c => c.equity_returned) ? row('&nbsp;&nbsp;Equity returned (refinance / parcel sale)', 'equity_returned') : ''}
+      ${cols.some(c => c.equity_added) ? row('&nbsp;&nbsp;Equity added (cash shortfall)', 'equity_added') : ''}
+      ${row('&nbsp;&nbsp;Equity basis (start of year)', 'equity_basis')}
+      <tr><td>&nbsp;&nbsp;Return on equity</td>${cols.map(c => `<td class="${c._hist ? 'hist' : ''}">${c.roe == null ? (c.equity_basis === 0 ? 'returned' : '—') : pct(c.roe) + (c.roe_ytd ? ' <span class="ps-pill">YTD</span>' : '')}</td>`).join('')}</tr>` : ''}`;
     let h = `<div class="ps-wrap"><table class="ps-t">${head}<tbody>
       ${row('Revenue', 'revenue')}
       ${row('Operating expenses', 'opex', '', fmtK, -1)}
@@ -235,7 +238,11 @@
     if (cols.some(c => c._hist)) foot.push('Shaded columns are closed years: NOI from the books, distributions from the JV tax returns (Form 1065 Sch. M-2) cross-checked with the investor ledger.');
     if (noDist) foot.push('First Mile has no ownership interest here, so distributions are not shown.');
     if (cols.some(c => c.free_rent)) foot.push('Free rent = rent concessions in the books / budget (closed and budget years) or the abatements in the underwriting file (out-years); ANOI adds it back.');
-    if (d.equity_basis) foot.push(`Return on equity = operating distributions ÷ ${fmtM(d.equity_basis.amount)} contributed equity${d.equity_basis.label ? ' (' + esc(d.equity_basis.label) + ')' : ''}; distributions are shown after the asset management fee (fees from the Monthly Distro Checklist; future years at the current monthly rate); sale proceeds and return of capital are excluded.`);
+    if (d.equity_basis) {
+      const eb = d.equity_basis;
+      foot.push(`Return on equity = operating distributions after the asset management fee ÷ the equity basis. The basis starts at ${fmtM(eb.amount)} contributed equity${eb.label ? ' (' + esc(eb.label) + ')' : ''} and falls from the year after equity is returned at a refinance or parcel sale; those proceeds are not counted in the return.${cols.some(c => c.distribution_projected) ? ' “proj” = operating cash flow in the underwriting, not an approved distribution.' : ''}`);
+      (eb.notes || []).forEach(n => foot.push(`<b>${esc(n)}</b>`));
+    }
     if (d.uw_label) foot.push(`Out-years: ${esc(d.uw_label)}${d.adjustments && d.adjustments.length ? `, adjusted for ${d.adjustments.length} lease change${d.adjustments.length > 1 ? 's' : ''} since it was saved` : ''}.`);
     if (uo && uo.irr != null) foot.push(`Underwriting at closing (${esc(uo.label || uo.file || '')}): ${pct(uo.irr)} IRR, ${(+uo.emx || 0).toFixed(2)}x${uo.equity ? ' on ' + fmtM(uo.equity) + ' equity' : ''}${d.returns && d.returns.irr != null ? ` — now projected ${pct(d.returns.irr)} / ${(+d.returns.emx || 0).toFixed(2)}x (${d.returns.irr >= uo.irr ? '+' : ''}${((d.returns.irr - uo.irr) * 100).toFixed(1)} pts IRR)` : ''}.`);
     if (d.returns && d.returns.irr != null) foot.push(`${esc(d.returns.label || 'Projected')} returns: ${pct(d.returns.irr)} IRR, ${(+d.returns.emx || 0).toFixed(2)}x${d.returns.equity ? ' on ' + fmtM(d.returns.equity) + ' equity' : ''}.`);
@@ -582,7 +589,7 @@
         gross1: d.no_distributions || ny.distribution == null ? null : ny.distribution - (ny.distribution_capital || 0),
         amf1: d.no_distributions ? null : (ny.amf || 0), cap1: ny.distribution_capital || 0, amfDef: ny.amf_deferred || 0,
         dist1: d.no_distributions ? null : (ny.distribution != null ? ny.distribution - (ny.distribution_capital || 0) - (ny.amf || 0) : null),
-        roeEq: d.equity_basis && d.equity_basis.amount, roe1: d.no_distributions ? null : ny.roe, noDist: d.no_distributions };
+        roeEq: d.equity_basis && ny.equity_basis, roe1: d.no_distributions ? null : ny.roe, noDist: d.no_distributions };
     });
     const chg = (a, b, f) => a == null || b == null ? '' : Math.abs(b - a) < 0.005 ? '<span class="pf-mut">no change</span>' : `<span class="${b - a < 0 ? 'neg' : 'pos'}">${b - a >= 0 ? '+' : ''}${f(b - a)}</span>`;
     const tr = rows.map(r => `<tr>
@@ -619,7 +626,7 @@
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
             <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
-            <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity on the property's books (the base used throughout this report). 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>
+            <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity basis: contributed equity less what refinances and parcel sales have returned. 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>
             ${notes}</ul></div>
         </div></div>
       <div class="rp-foot"><span>Detail for each property follows (two pages each).</span><span>Portfolio summary</span></div></div>`;

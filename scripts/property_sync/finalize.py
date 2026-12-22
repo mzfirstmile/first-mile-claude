@@ -98,24 +98,55 @@ def add_anoi_roe(pid, data, gl, cur, fr_uw, eq):
             y["amf"] = amf[y["year"]]
         if y.get("amf_override") is not None:   # cash-constrained year: fee actually payable (rest deferred)
             y["amf"] = y["amf_override"]
+    for r in data.get("history", []) + data["years"]:
+        for k in ("roe", "roe_ytd", "equity_basis", "equity_returned", "equity_added"):
+            r.pop(k, None)
+    for y in data["years"]:
+        if y.pop("distribution_projected", None):
+            y["distribution"] = None
     data.pop("equity_basis", None)
     if not eq or data.get("no_distributions"):
         return
-    amt = float(eq["amount"])
-    data["equity_basis"] = {"amount": amt, "label": eq.get("label", "")}
+    # Equity basis (Morris 2026-12-22): contributed equity less equity returned at a refinance or parcel
+    # sale, plus equity added for a shortfall. A change counts from the following year; RoE = operating
+    # distributions / the basis at the start of that year. Same rule as the underwriting files.
+    share = float(eq.get("share", 1))
+    ev, add = ({int(k): float(v) for k, v in (eq.get(n) or {}).items()} for n in ("returned", "added"))
+    op_cash = {int(k): float(v) for k, v in (eq.get("operating_cash") or {}).items()}
+    rows = {r["year"]: r for r in data.get("history", []) + data["years"]}
+    basis = float(eq["amount"])
+    data["equity_basis"] = {"amount": basis, "label": eq.get("label", ""), "notes": eq.get("notes") or []}
+    for yr in range(min([*rows, *ev, *add]), max(rows) + 1):
+        ret, extra = round(min(basis, ev.get(yr, 0)), 2), add.get(yr, 0)
+        if yr in rows:
+            rows[yr]["equity_basis"] = round(basis, 2)
+            if ret:
+                rows[yr]["equity_returned"] = ret
+            if extra:
+                rows[yr]["equity_added"] = extra
+        basis = max(0.0, basis - ret + extra)
+    ytd = data.get("distributed_ytd")
+    for y in data["years"]:   # no distribution plan yet: project it from the underwriting's operating cash flow
+        if y["year"] > cur and y["year"] in op_cash and y.get("distribution") is None:
+            op = max(0.0, round(share * op_cash[y["year"]], 2))
+            y["distribution"] = round(op + (y.get("distribution_capital") or 0), 2)
+            y["distribution_projected"] = True
+            if y.get("amf"):
+                y["amf"] = min(y["amf"], op)
     for h in data.get("history", []):
         if h.get("distributed") is not None:
-            op = h["distributed"] - (h.get("capital") or 0)
-            h["roe"] = round(op / amt, 4)
-    ytd = data.get("distributed_ytd")
+            h["roe"] = roe_of(h["distributed"] - (h.get("capital") or 0), h)
     for y in data["years"]:
-        y.pop("roe", None); y.pop("roe_ytd", None)
         if y["year"] == cur and ytd and ytd.get("amount") is not None:
-            op = ytd["amount"] - (ytd.get("capital") or 0) - (ytd.get("amf_included") or 0)
-            y["roe"], y["roe_ytd"] = round(op / amt, 4), True
+            y["roe"], y["roe_ytd"] = roe_of(ytd["amount"] - (ytd.get("capital") or 0) - (ytd.get("amf_included") or 0), y), True
         elif y.get("distribution") is not None:
             # plan distributions are property-level (before the asset management fee) → investors' net
-            y["roe"] = round((y["distribution"] - (y.get("distribution_capital") or 0) - (y.get("amf") or 0)) / amt, 4)
+            y["roe"] = roe_of(y["distribution"] - (y.get("distribution_capital") or 0) - (y.get("amf") or 0), y)
+
+
+def roe_of(net, row):
+    b = row.get("equity_basis")
+    return round(net / b, 4) if b else None   # None = all equity already returned
 
 
 def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
@@ -256,9 +287,8 @@ def apply_reserve_policy(snap, d, pol):
                 y["amf_override"], y["amf_deferred"], y["amf"] = fee, round(amf - fee, 2), fee
             else:
                 y.pop("amf_override", None); y.pop("amf_deferred", None)
-            eq = snap["data"].get("equity_basis")
-            if eq:
-                y["roe"] = round((dist - (y.get("distribution_capital") or 0) - (y.get("amf") or 0)) / eq["amount"], 4)
+            if y.get("equity_basis"):
+                y["roe"] = roe_of(dist - (y.get("distribution_capital") or 0) - (y.get("amf") or 0), y)
             out.append(f"  distribution {dist:,.0f} (fee {fee:,.0f}, investors {inv:,.0f})")
         ny["lines"] = lines
         ny["surplus_shortage"] = round(sum(l["amount"] for l in lines), 2)
