@@ -308,3 +308,14 @@ is by quarter (Paramount reports quarterly). 1700 and 340 keep their own project
 - First built with `~/fm-jobs/property-sync/tools/uw_tabs/` (`run.py`, `t.py`; writes the sheet into the xlsx
   package so charts survive, then Excel recalculates it; the paths point at a temporary folder, change them first).
 - Not covered: Deforest (first full close pending), the two Metropolitan properties and 41 Flatbush (no monthly books on file).
+
+## Exit cap table, exit vs implied cap, sale date (Morris 2026-12-22)
+
+Every deal with projected returns shows IRR / multiple at 6.75%, 7.00%, 7.25%, 7.50% and 7.75% exit caps with the sale
+date, on its PDF page, the portfolio summary and the site. Exit cap = price on NOI of the 12 months AFTER the sale;
+implied cap = NOI of the 12 months BEFORE it / the same price; free rent added back in both.
+
+- After any underwriting change: update the file pattern in `exit_caps.py` SPEC if the version changed, run
+  `python3 exit_caps.py ~/fm-jobs/property-sync/work`, then `finalize.py`. It refuses a deal whose base case does not tie.
+- Closing vs current returns must be on the same basis: both after the asset management fee, same IRR timing. 61 S:
+  `irr_note` and `cfad_after_amf` in `closing_uw.json`; the site then compares cash flow after the fee on both sides.

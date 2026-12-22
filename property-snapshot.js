@@ -59,6 +59,7 @@
   @container (max-width:54px){.ps-s .t{font-size:8.5px!important}.ps-s .x,.ps-s .r{font-size:9px!important}.ps-s .x i{display:none}.ps-s .m{font-size:8px}}
   .ps-pipe{margin-top:10px;font-size:11px;color:var(--ps-dim)}
   .ps-pipe b{color:var(--ps-text)}
+  table.ps-t .ex-b{background:#e4f1fa;font-weight:700}
   table.ps-t{border-collapse:collapse;width:100%;font-size:11.5px;font-variant-numeric:tabular-nums}
   table.ps-t th,table.ps-t td{padding:4px 7px;border-bottom:1px solid var(--ps-border);text-align:right;white-space:nowrap}
   table.ps-t th:first-child,table.ps-t td:first-child{text-align:left}
@@ -202,7 +203,7 @@
       `<tr class="${cls}"><td>${label}</td>${cols.map(c => cell(c, c[key] == null ? null : sign * c[key], fmt)).join('')}</tr>`;
     const head = `<thead><tr><th>$ thousands</th>${cols.map(c => `<th class="${c._hist ? 'hist' : ''}">${c.year}${c.year === cur ? '' : ''}<span class="b">${BASIS[c.basis] || esc(c.basis || '')}${c.partial ? ' ' + esc(c.partial) : ''}${c.year === cur && c.actual_months && c.actual_months.length ? ' (' + c.actual_months.length + ' mo)' : ''}</span></th>`).join('')}</tr></thead>`;
     const uo = d.uw_original, uy = (uo && uo.years) || {};
-    const uwRows = () => !uo ? '' : [['Underwritten NOI at closing (variance)', 'noi', c => c.noi], ['Underwritten cash flow after debt (variance)', 'cfad', c => c.cash_flow_after_debt]]
+    const uwRows = () => !uo ? '' : [['Underwritten NOI at closing (variance)', 'noi', c => c.noi], [uo.cfad_after_amf ? 'Underwritten cash flow after debt &amp; asset mgmt fee (variance)' : 'Underwritten cash flow after debt (variance)', 'cfad', c => c.cash_flow_after_debt == null ? null : c.cash_flow_after_debt - (uo.cfad_after_amf ? (c.amf || 0) : 0)]]
       .map(([label, k, cur]) => `<tr class="uw"><td>${label}</td>${cols.map(c => {
         const u = uy[c.year] && uy[c.year][k], cls = c._hist ? 'hist' : '';
         if (u == null) return `<td class="${cls}">—</td>`;
@@ -274,12 +275,28 @@
     return h + `</div>`;
   }
 
+  // ── returns by exit cap (Morris 2026-12-22): sale date, exit cap (next 12 months' NOI) and implied cap (last 12) ──
+  const saleDay = (e) => { const [y, m, d] = String(e.sale_date).split('-'); return `${+m}/${+d}/${y}`; };
+  const cap2 = (v) => (v * 100).toFixed(2) + '%';
+  function exitHTML(fc) {
+    const rt = fc && fc.data && fc.data.returns, e = rt && rt.exit;
+    if (!e) return '';
+    const hit = (r) => Math.abs(r.cap - e.base_cap) < 1e-6, on = e.rows.some(hit);
+    const line = (lab, f) => `<tr><td>${lab}</td>${e.rows.map(r => `<td${hit(r) ? ' class="ex-b"' : ''}>${f(r)}</td>`).join('')}</tr>`;
+    return `<div class="ps-exit"><h3>Projected returns by exit cap — sale ${saleDay(e)}</h3>
+      <table class="ps-t"><tr><th>Exit cap</th>${e.rows.map(r => `<th${hit(r) ? ' class="ex-b"' : ''}>${cap2(r.cap)}</th>`).join('')}</tr>
+      ${line('Levered IRR', r => pct(r.irr))}${line('Equity multiple', r => r.emx.toFixed(2) + 'x')}${line('Sale price', r => fmtM(r.price))}</table>
+      <div class="ps-sub"><b>Base case: ${cap2(e.base_cap)} exit cap</b> (NOI of the 12 months after the sale) = <b>${cap2(e.implied_cap)} implied cap</b> (NOI of the 12 months before), ${fmtM(e.base.price)}${on ? '' : ` → ${pct(e.base.irr)} / ${e.base.emx.toFixed(2)}x`}. Free rent added back in both.</div></div>`;
+  }
+
   // ── occupancy by year-end (small bar chart) ──
   function occupancyChart(fc, st, opts = {}) {
     injectCss();
     const d = (fc && fc.data) || {};
     const pts = new Map();
-    (d.occupancy_history || []).forEach(o => { if (num(o.occupancy_pct) != null) pts.set(o.year, { v: +o.occupancy_pct, f: false }); });
+    const own = d.acquired && /^(\d{4})(?:-(\d{2}))?/.exec(d.acquired);   // years before closing or with under 3 full months owned are not shown
+    const from = own ? +own[1] + (own[2] && +own[2] > 10 ? 1 : 0) : 0;
+    (d.occupancy_history || []).forEach(o => { if (o.year >= from && num(o.occupancy_pct) != null) pts.set(o.year, { v: +o.occupancy_pct, f: false }); });
     (d.years || []).forEach(y => { if (num(y.occupancy_pct) != null && !pts.has(y.year)) pts.set(y.year, { v: +y.occupancy_pct, f: y.basis !== 'actual' }); });
     const cur = new Date((fc && fc.as_of) || Date.now()).getFullYear();
     const list = [...pts.entries()].sort((a, b) => a[0] - b[0]);
@@ -438,7 +455,7 @@
       <div class="ps-card"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
         <h4 style="margin:0">Annual cash flow &amp; forecast</h4>
         <span class="ps-sub">${fc ? 'Updated ' + esc(fc.as_of) + (fc.data && fc.data.uw_source ? ' · ' + esc(fc.data.uw_source) : '') : ''}</span></div>
-        <div style="overflow-x:auto;margin-top:6px">${forecastHTML(fc)}</div></div>
+        <div style="overflow-x:auto;margin-top:6px">${forecastHTML(fc)}</div><div style="max-width:620px;margin-top:10px">${exitHTML(fc)}</div></div>
       <div class="ps-grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
         <div class="ps-card"><h4>Occupancy at year end</h4>${occupancyChart(fc, snap.stacking)}</div>
         <div class="ps-card"><h4>Capital plan</h4>${capexHTML(fc)}</div>
@@ -536,13 +553,13 @@
         <tr><td>Levered IRR</td><td>${pct(uo.irr)}</td><td><b>${rt && rt.irr != null ? pct(rt.irr) : '—'}</b></td><td>${chg(dIrr, v => v.toFixed(1) + ' pts')}</td></tr>
         <tr><td>Equity multiple</td><td>${(+uo.emx).toFixed(2)}x</td><td><b>${rt && rt.emx != null ? (+rt.emx).toFixed(2) + 'x' : '—'}</b></td><td>${chg(dEmx, v => v.toFixed(2) + 'x')}</td></tr>
         ${uo.equity ? `<tr><td>Equity</td><td>${fmtM(uo.equity)}</td><td>${rt && rt.equity ? fmtM(rt.equity) : '—'}</td><td></td></tr>` : ''}</table>
-        <div class="ps-sub">Closing: ${esc(String(uo.label || '').replace(/\s*\(.*$/, ''))}. Now: ${esc((rt && rt.label) || '—')}.</div></div>`;
+        <div class="ps-sub">Closing: ${esc(String(uo.label || '').replace(/\s*\(.*$/, ''))}. Now: ${esc((rt && rt.label) || '—')}.${uo.irr_note ? ' Levered IRR: ' + esc(uo.irr_note) + '.' : ''}</div></div>`;
     })() : '';
     const p1 = `<div class="rp-page">${head('Stacking plan, occupancy, cash & reserves')}
       <div class="rp-body" style="grid-template-columns:11.2in 1fr">
         <div class="rp-col"><div class="rp-box rp-stack" style="flex:1;overflow:hidden">${stackingHTML(st, { compact: true })}</div></div>
         <div class="rp-col">
-          <div class="rp-box">${kpis}</div>${plan}
+          <div class="rp-box">${kpis}</div>${plan}${rt && rt.exit ? `<div class="rp-box">${exitHTML(fc)}</div>` : ''}
           <div class="rp-box"><h3>Occupancy at year end</h3>${occupancyChart(fc, st, { width: 440, height: 170 })}</div>
           <div class="rp-box rp-cash" style="flex:1;overflow:hidden"><h3>Cash &amp; reserves</h3>${cashHTML(cash, { compact: true })}</div>
         </div></div>${foot(1)}</div>`;
@@ -623,6 +640,7 @@
       <td>${r.eq ? fmtM(r.eq) : '—'}</td>
       <td class="pf-big">${r.rt ? pct(r.rt.irr) : '—'}</td><td class="pf-mut">${r.uo ? pct(r.uo.irr) : '—'}</td><td>${r.uo && r.rt ? chg(r.uo.irr * 100, r.rt.irr * 100, v => v.toFixed(1) + ' pts') : ''}</td>
       <td class="pf-big">${r.rt ? x(r.rt.emx) : '—'}</td><td class="pf-mut">${r.uo ? x(r.uo.emx) : '—'}</td><td>${r.uo && r.rt ? chg(+r.uo.emx, +r.rt.emx, v => v.toFixed(2) + 'x') : ''}</td>
+      ${r.rt && r.rt.exit ? `<td>${saleDay(r.rt.exit)}</td><td><b>${cap2(r.rt.exit.base_cap)}</b></td><td>${cap2(r.rt.exit.implied_cap)}</td>` : '<td>—</td><td>—</td><td>—</td>'}
       <td>${r.occ != null ? pct(r.occ) : '—'}</td><td>${fmtM(r.noi0)}</td><td>${fmtM(r.noi1)}</td>
       <td class="${r.cf1 < 0 ? 'neg' : ''}">${r.cf1 != null ? fmtM(r.cf1) : '—'}</td>
       <td>${r.noDist ? 'n/a' : (r.dist0 != null ? fmtM(r.dist0) : '—')}</td>
@@ -632,24 +650,29 @@
       <td><b>${fmtM(r.dist1)}</b></td><td class="pf-roe">${r.roeEq ? pct(r.dist1 / r.roeEq) : '—'}</td>`}</tr>`).join('');
     // paired bars: closing vs projected IRR
     const withIrr = rows.filter(r => r.rt || r.uo), max = Math.max(0.2, ...withIrr.map(r => Math.max(r.rt ? r.rt.irr : 0, r.uo ? r.uo.irr : 0)));
-    const bw = 5.2;  // inches for the longest bar
+    const bw = 2.05;  // inches for the longest bar
     const bars = withIrr.map(r => `<div class="pf-bar"><div class="pf-bl">${esc(r.name)}</div><div class="pf-bt">
       <div class="pf-b pf-b0" style="width:${(r.uo ? r.uo.irr : 0) / max * bw}in"></div><span class="pf-v pf-mut">${r.uo ? pct(r.uo.irr) : 'no closing UW'}</span>
       <br><div class="pf-b pf-b1" style="width:${(r.rt ? r.rt.irr : 0) / max * bw}in"></div><span class="pf-v"><b>${r.rt ? pct(r.rt.irr) : '—'}</b> ${r.rt ? x(r.rt.emx) : ''}</span></div></div>`).join('');
     const notes = rows.filter(r => r.uo || r.rt).map(r => `<li><b>${esc(r.name)}</b> — closing: ${esc(String((r.uo && r.uo.label) || '—').replace(/\s*\(.*$/, ''))}; now: ${esc((r.rt && r.rt.label) || '—')}</li>`).join('');
+    const ex = rows.filter(r => r.rt && r.rt.exit);
+    const capGrid = !ex.length ? '' : `<table class="ps-t"><tr><th>Deal · sale date</th>${ex[0].rt.exit.rows.map(c => `<th>${cap2(c.cap)}</th>`).join('')}<th>Base case</th></tr>${ex.map(r => { const e = r.rt.exit;
+      return `<tr><td><b>${esc(r.name)}</b><br><span class="pf-mut">sale ${saleDay(e)}</span></td>${e.rows.map(c => `<td${Math.abs(c.cap - e.base_cap) < 1e-6 ? ' class="ex-b"' : ''}>${pct(c.irr)}<br><span class="pf-mut">${c.emx.toFixed(2)}x</span></td>`).join('')}<td class="ex-b">${pct(e.base.irr)}<br><span class="pf-mut">${e.base.emx.toFixed(2)}x at ${cap2(e.base_cap)}</span></td></tr>`; }).join('')}</table>`;
     return `<div class="rp-page">
       <div class="rp-head">${items[0] && items[0].meta.logo ? `<img class="logo" src="${esc(items[0].meta.logo)}" alt="">` : ''}
         <div><h1>Portfolio summary</h1><div class="s">Projected returns vs. the original plan at closing · ${rows.length} properties</div></div>
         <div class="r"><b>Monthly property snapshot — ${esc(month)}</b><br>Prepared ${esc(asOf)} · First Mile Capital · Confidential</div></div>
       <div class="rp-body" style="grid-template-rows:auto 1fr;gap:.16in">
         <div class="rp-box"><table class="pf-t${rows.length > 9 ? ' pf-tight' : ''}">
-          <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="4">Operations</th><th></th><th colspan="5">${curY + 1} plan — gross, First Mile fee, net to investors</th></tr>
-          <tr><th>Property</th><th>Equity (UW)</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Projected now</th><th>At closing</th><th>Change</th>
+          <tr class="pf-g"><th></th><th></th><th colspan="3">Levered IRR</th><th colspan="3">Equity multiple</th><th colspan="3">Planned sale</th><th colspan="4">Operations</th><th></th><th colspan="5">${curY + 1} plan — gross, First Mile fee, net to investors</th></tr>
+          <tr><th>Property</th><th>Equity (UW)</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Projected now</th><th>At closing</th><th>Change</th><th>Sale date</th><th>Exit cap</th><th>Implied cap</th>
             <th>Occupied</th><th>${curY} NOI</th><th>${curY + 1} NOI</th><th>${curY + 1} cash after debt &amp; cap.</th><th>${curY} distributed YTD (net)</th><th>Gross</th><th>Gross RoE</th><th>Asset mgmt fee</th><th>Net to investors</th><th>Net RoE</th></tr>
           ${tr}</table></div>
-        <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:.18in;min-height:0">
+        <div style="display:grid;grid-template-columns:1fr 1.12fr .95fr;gap:.16in;min-height:0">
           <div class="rp-box"><h3>Levered IRR — at closing (grey) vs projected now (blue)</h3>${bars}</div>
+          <div class="rp-box"><h3>Levered IRR and multiple by exit cap</h3>${capGrid}</div>
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
+            <li><b>Exit cap</b> prices the sale on NOI of the 12 months after it; <b>implied cap</b> is NOI of the 12 months before it ÷ the same price. Free rent is added back in both.</li>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
             <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
             <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity basis: contributed equity less what refinances and parcel sales have returned. 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>

@@ -291,6 +291,9 @@ def apply_uw_and_capex(snap, uw, cx):
         data["uw_original"] = {"label": f"{Path(uw.get('file') or '').name} ({uw.get('version_date') or ''})".strip(),
                                "irr": uw["irr"], "emx": uw.get("emx"), "equity": uw.get("equity"),
                                "hold": uw.get("hold"), "years": yrs}
+        for k in ("irr_note", "cfad_after_amf"):   # which side of the asset management fee the closing figures sit on
+            if uw.get(k):
+                data["uw_original"][k] = uw[k]
     projects = (data.get("capex_plan") or {}).get("projects") or []
     norm = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())[:40]
     by = {norm(i.get("project")): i for i in (cx or [])}
@@ -376,9 +379,11 @@ def main():
     # cost_reserve.json {pid: {purchase_cost, cost_from?, cost_adjust?, capital: {closed year: {capex, tilc}},
     # cost_note, reserve_balance: {year: $}, reserve_note}}
     cr_map = json.loads((d / "cost_reserve.json").read_text()) if (d / "cost_reserve.json").exists() else {}
+    # exit_cap.json (exit_caps.py): returns by exit cap, sale date, exit and implied cap per deal
+    ex_map = json.loads((d / "exit_cap.json").read_text()) if (d / "exit_cap.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json", "exit_cap.json"):
             continue
         snap = json.loads(f.read_text())
         if not isinstance(snap, dict):   # helper lists such as debt_senior.json
@@ -388,6 +393,13 @@ def main():
         elif snap.get("kind") == "forecast":
             warns += fix_forecast(snap, dist, fr_map, eq_map, pnl_map.get(snap["property_id"]))
             apply_uw_and_capex(snap, uw_map.get(snap["property_id"]), cx_map.get(snap["property_id"]))
+            rt, ex = snap["data"].get("returns"), ex_map.get(snap["property_id"])
+            if rt:
+                rt.pop("exit", None)
+                if ex and abs(ex["base"]["irr"] - rt["irr"]) < 0.001:   # stale table: leave it off
+                    rt["exit"] = {k: v for k, v in ex.items() if k != "source"}
+                elif ex:
+                    print(f"WARNING {snap['property_id']}: exit cap table does not match the reported IRR; run exit_caps.py")
             if snap["property_id"] in RESERVE_POLICY:
                 for m in apply_reserve_policy(snap, d, RESERVE_POLICY[snap["property_id"]]):
                     print("RESERVES:", m)
