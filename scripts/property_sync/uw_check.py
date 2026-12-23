@@ -44,7 +44,7 @@ def run(job):
     for y in json.load(open(f"{work}/{pid}_forecast.json"))["data"]["years"]:
         n, u = y.get("noi"), uw.get(y["year"])
         g = lambda k: y.get(k) or 0
-        cash = n - g("capex") - g("tilc") - g("debt_service") - g("ga") + g("reserve_draw") + g("reserve_release") - g("reserve_deposits")
+        cash = n - g("capex") - g("tilc") - g("debt_service") - g("ga") + g("reserve_draw") + g("termination_income") + g("reserve_release") - g("reserve_deposits")
         if y.get("cash_flow_after_debt") is not None and min(abs(cash - y["cash_flow_after_debt"]), abs(cash - g("reserve_release") + g("reserve_deposits") - y["cash_flow_after_debt"])) > 5:
             bad.append(f"{y['year']}: cash after debt {y['cash_flow_after_debt']:,.0f} does not add up ({cash:,.0f})")
         if u is None:

@@ -228,7 +228,7 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
         if old and abs(y["noi"] - old) / abs(old) > 0.02:
             warn.append(f"{pid} {y['year']}: NOI workbook {old:,.0f} → books {y['noi']:,.0f}")
         y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0)
-                                          - (y.get("debt_service") or 0) - (y.get("ga") or 0) + (y.get("reserve_draw") or 0), 2)
+                                          - (y.get("debt_service") or 0) - (y.get("ga") or 0) + (y.get("reserve_draw") or 0) + (y.get("termination_income") or 0), 2)
     ov = CF_NEXT_YEAR.get(pid)
     if ov:   # the property's latest cash-flow workbook beats the approved budget for next year
         for y in data["years"]:
@@ -245,7 +245,7 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
                 if ov.get("narrative"):
                     y["narrative"] = ov["narrative"]
                 y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0)
-                                                  - (y.get("debt_service") or 0) - (y.get("ga") or 0) + (y.get("reserve_draw") or 0), 2)
+                                                  - (y.get("debt_service") or 0) - (y.get("ga") or 0) + (y.get("reserve_draw") or 0) + (y.get("termination_income") or 0), 2)
                 warn.append(f"{pid} {y['year']}: NOI from cash-flow workbook {ov['noi']:,.0f} (budget {y['noi_budget'] or 0:,.0f})")
     dh = {r["year"]: r for r in (dist.get(pid) or [])}
     hist = []
@@ -326,7 +326,7 @@ def apply_reserve_policy(snap, d, pol):
     rel = round(min(rel, spend), 2)
     y.update(reserve_deposits=total, reserve_release=rel, reserve_floor_held=hold)
     y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0) - (y.get("debt_service") or 0) - (y.get("ga") or 0)
-                                      + (y.get("reserve_draw") or 0) - total + rel, 2)
+                                      + (y.get("reserve_draw") or 0) + (y.get("termination_income") or 0) - total + rel, 2)
     out = [f"{snap['property_id']} {yr}: reserve deposits {total:,.0f}, released back {rel:,.0f}" + (" (floor held)" if hold else "")]
     cf = d / f"{snap['property_id']}_cash.json"
     if cf.exists():

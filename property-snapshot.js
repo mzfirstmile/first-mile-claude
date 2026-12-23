@@ -236,6 +236,7 @@
       ${cols.some(c => c.free_rent) ? `${row('&nbsp;&nbsp;Free rent included in NOI', 'free_rent')}
       ${row('Adjusted NOI (ANOI, free rent added back)', 'anoi', 'k')}` : ''}
       ${cols.some(c => c.ga) ? row('Non-recoverable G&amp;A', 'ga', '', fmtK, -1) : ''}
+      ${cols.some(c => c.termination_income) ? row('Lease termination payments (one-time, not in NOI)', 'termination_income') : ''}
       ${row('Capital projects', 'capex', '', fmtK, -1)}
       ${row('TI &amp; leasing commissions', 'tilc', '', fmtK, -1)}
       ${row('Debt service', 'debt_service', '', fmtK, -1)}
@@ -673,7 +674,7 @@
           <div class="rp-box"><h3>Levered IRR — at closing (grey) vs projected now (blue)</h3>${bars}</div>
           <div class="rp-box"><h3>Levered IRR and multiple by exit cap</h3>${capGrid}</div>
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
-            <li><b>Exit cap</b> prices the sale on NOI of the 12 months after it; <b>implied cap</b> is NOI of the 12 months before it ÷ the same price. Free rent is added back in both. The five NJ deals’ projected returns deduct NJ’s 3.5% seller fee; the at-closing figures do not, except Deforest’s.</li>
+            <li><b>Exit cap</b> prices the sale on NOI of the 12 months after it; <b>implied cap</b> is NOI of the 12 months before it ÷ the same price. Free rent is added back in both. The five NJ deals’ projected returns deduct 4.5% of the price at sale: 1% selling costs plus NJ’s 3.5% seller fee. At-closing figures keep the selling costs used at the time.</li>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
             <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI matches the ongoing underwriting (575 Broadway: its 10-year cash flow; 41 Flatbush: signed leases only).</li>
             <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity basis: contributed equity less what refinances and parcel sales have returned. 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>
