@@ -24,6 +24,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import sql, lit  # noqa: E402
 import uw_check  # noqa: E402
+import xl_patch  # noqa: E402
 
 warnings.filterwarnings("ignore")
 WORK = os.path.expanduser("~/fm-jobs/property-sync/work")
@@ -44,8 +45,13 @@ SPEC = {
                               summary=None, irr="C73", emx="C74", noi=32, after="2026 Actual + Budget",
                               basis="AppFolio's batches carry no fee ($0 in its Fee column). The returns are before the $5,200 monthly fee, so it is added back once here, then divided by First Mile's 20% for the full JV."),
 }
+# 340: the model keeps a month-by-month cash balance (Monthly CF rows 98-105), so payments replace its distributions month by month
+M340 = "recUUsUChvL3yQ96g"
+SPEC[M340] = dict(batches="340 Mt Kemble", name="340 Mt Kemble", share=1, amf=0, sheet="Monthly CF", first="D", last="EE", after="2027 Forecast", noi=31,
+                  irr_at=("Summary", "K2"), emx_at=("Summary", "K3"),
+                  basis="AppFolio's 340 Mt Kemble batch: everything the property pays its owners, before the asset management fees the JVs pay out of it. "
+                        "The model has no fee, so nothing is deducted or added back.")
 NOT_LINKED = {   # why the other deals' returns do not take actual distributions
-    "340 Mt Kemble": "returns assume all cash flow is paid out",
     "Red Bank": "only the 11/2026 Avalon payment since distributions were suspended; returns use the model's 2026 cash flow",
 }
 
@@ -66,6 +72,65 @@ def ledger(slug):
         raise RuntimeError(f"no ledger rows for {slug}")
     d = lambda x: dt.date.fromisoformat(x[:10]) if x else None
     return [(d(x["period"]), d(x["paid"]), "Capital" if x["cap"] else "Regular", round(float(x["amt"]), 2)) for x in r]
+
+
+def batches(name):
+    """ledger() for a property-level AppFolio investment that is not an investor vehicle (iw_appfolio_batches)."""
+    r = sql("select period::text as period, max(batch_date)::text as paid, sum(amount) as amt from iw_appfolio_batches "
+            f"where investment={lit(name)} group by period order by 1")
+    if not isinstance(r, list) or not r:
+        raise RuntimeError(f"no AppFolio batches for {name}")
+    d = lambda x: dt.date.fromisoformat(x[:10])
+    return [(d(x["period"]), d(x["paid"]), "Regular", round(float(x["amt"]), 2)) for x in r]
+
+
+def write_monthly(src, dst, s, rows):
+    """340: Actual Distributions tab + Monthly CF rows 100-101 read from it. Package-level edit (the file has charts and data tables).
+
+    Paid months (through the last payment on the tab): distribution = what was paid; cash not paid out, or paid beyond the month's
+    cash flow, carries in the model's own cash balance. Next 12 months: a shortfall is carried and repaid from cash flow, not
+    shown as a capital call. After that the model's own rules apply."""
+    q, last, T = f"'{s['sheet']}'!", max(r[0] for r in rows), f"'{TAB}'!"
+    out = {1: {2: (f"{s['name']} - Actual Distributions", "title")},
+           2: {2: (f"Source: AppFolio distribution batches, through {last:%B %Y}. Rebuilt every month; do not type in this tab.", "sub")},
+           3: {2: (s["basis"], "sub")},
+           5: {2: ("Actual payments through", "txt"), 4: (f"=EOMONTH(MAX(B{D0}:B{DN}),0)", "mon")}}
+    out[R0 - 1] = {c: (h, "head") for c, h in enumerate(["Year", "Regular", "Sale / refinance proceeds", "Total paid (100%)", "Months paid", "Model cash flow after debt, full year",
+                                                        "Model cash flow, months paid", "Paid more / (less) than the model's cash flow"], 2)}
+    rng, span = (lambda c: f"${c}${D0}:${c}${DN}"), (lambda r: f"{q}${s['first']}${r}:${s['last']}${r}")
+    y0 = min(r[0] for r in rows).year
+    for i in range(NY):
+        r, y = R0 + i, y0 + i
+        full = f"=SUMIFS({span(92)},{span(4)},\">=\"&DATE(B{r},1,1),{span(4)},\"<=\"&DATE(B{r},12,31))"
+        out[r] = {2: (y, "int"), 3: (f'=SUMIFS({rng("E")},{rng("I")},B{r},{rng("D")},"Regular")', "num"), 4: (f'=SUMIFS({rng("E")},{rng("I")},B{r},{rng("D")},"Capital")', "num"),
+                  5: (f"=C{r}+D{r}", "bold"), 6: (f'=COUNTIFS({rng("I")},B{r},{rng("D")},"Regular")', "int"), 7: (full, "lnk"),
+                  8: (full[:-1] + f",{span(4)},\"<=\"&$D$5)", "lnk"), 9: (f"=IF(F{r}=0,0,E{r}-H{r})", "num")}
+    r = R0 + NY
+    out[r] = {2: ("Total", "tot"), **{c: (f"=SUM({x}{R0}:{x}{r - 1})", "tot") for c, x in ((3, "C"), (4, "D"), (5, "E"), (8, "H"), (9, "I"))}, 6: (None, "tot"), 7: (None, "tot")}
+    out[r + 1] = {2: ("Paid months feed Monthly CF row 101. Cash not paid out, or paid ahead of cash flow, carries in the model's cash balance (row 104) into later distributions.", "sub")}
+    out[r + 2] = {2: ("A shortfall in the 12 months after the last payment is repaid from later cash flow, not shown as a capital call.", "sub")}
+    out[D0 - 1] = {c: (h, "head") for c, h in enumerate(["Month", "Date paid", "Type", "Paid to owners", "Model cash flow after debt", "Paid more / (less)", "Cash carried forward in the model", "Year"], 2)}
+    for i, (per, paid, typ, amt) in enumerate(rows):
+        r = D0 + i
+        look = lambda k: f"=SUMIFS({span(k)},{span(4)},EOMONTH(B{r},0))"
+        out[r] = {2: (per, "mon"), 3: (paid, "day"), 4: (typ, "inpc"), 5: (amt, "inp"), 6: (look(92), "lnk"), 7: (f"=E{r}-F{r}", "num"), 8: (look(104), "lnk"), 9: (f"=YEAR(B{r})", "int")}
+    mid = dst + ".1.xlsx"
+    xl_patch.put_sheet(src, mid, TAB, s["after"], out, (2, 12, 15, 15, 18, 16, 18, 18, 19), R0 - 1)
+    w, f, ch = openpyxl.load_workbook(mid)[s["sheet"]], {}, {}
+    cols = xl_patch.columns(s["first"], s["last"])
+    for k, c in enumerate(cols):
+        thru, old = f"{T}$D$5", w[f"{c}101"].value
+        if not isinstance(old, str) or not old.startswith("="):
+            raise RuntimeError(f"{s['sheet']}!{c}101 is not the expected formula")
+        wrap = f"=IF({c}$4<={thru},SUMIFS({T}{rng('E')},{T}{rng('B')},EOMONTH({c}$4,-1)+1),"
+        ch[f"{c}101"] = old if old.startswith(wrap) else f"{wrap}{old[1:]})"
+        ch[f"{c}100"] = f"=IF({c}$4<=EOMONTH({thru},12),0,MIN({c}99+MAX({c}98,0),0))"
+    for r in (100, 101):      # cells past the model's last month share formulas with the ones replaced: write them out unchanged
+        for c in w[r]:
+            if c.column_letter not in cols and c.column > 3 and isinstance(c.value, str) and c.value.startswith("="):
+                ch[c.coordinate] = c.value
+    xl_patch.patch(mid, dst, {s["sheet"]: ch})
+    os.remove(mid)
 
 
 def on_tab(wb):
@@ -209,10 +274,12 @@ def values(path):
 
 def one(pid, commit):
     s, f = SPEC[pid], uw_file(pid)
-    rows = ledger(s["slug"])
+    monthly = pid == M340
+    A_, irr_, emx_ = s.get("sheet", A), s.get("irr_at") or (S, s["irr"]), s.get("emx_at") or (S, s["emx"])
+    rows = batches(s["batches"]) if monthly else ledger(s["slug"])
     out = {"property": s["name"], "file": os.path.basename(f), "through": rows[-1][0].strftime("%b %Y")}
     old = values(f)
-    out["irr_before"], out["emx_before"] = old[(S, s["irr"])], old[(S, s["emx"])]
+    out["irr_before"], out["emx_before"] = old[irr_], old[emx_]
     wb = openpyxl.load_workbook(f)
     same = on_tab(wb) == [(a, t, m) for a, _, t, m in rows]
     new = old
@@ -220,27 +287,32 @@ def one(pid, commit):
         if os.path.exists(os.path.join(os.path.dirname(f), "~$" + os.path.basename(f))):
             raise RuntimeError("the workbook is open in Excel; close it and run again")
         stamp = os.path.getmtime(f)
-        build_tab(wb, s, rows); link(wb, s)
-        wb.calculation.fullCalcOnLoad = True
-        tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(f)); wb.save(tmp)
+        tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(f))
+        if monthly:
+            write_monthly(f, tmp, s, rows)
+        else:
+            build_tab(wb, s, rows); link(wb, s)
+            wb.calculation.fullCalcOnLoad = True
+            wb.save(tmp)
         calc(tmp)
         new = values(tmp)
         err = [k for k, v in new.items() if isinstance(v, str) and v.startswith("#") and not str(old.get(k, "")).startswith("#")]
         lost = [k for k, v in old.items() if isinstance(v, (int, float)) and k[0] != TAB and new.get(k) is None]
-        noi = [k for k in old if k[0] == A and k[1][1:] == str(s["noi"]) and isinstance(old[k], (int, float)) and abs(old[k] - (new.get(k) or 0)) > .5]
-        if err or lost or noi:
-            raise RuntimeError(f"calculated file failed its checks: errors {err[:4]}, blanks {lost[:4]}, NOI moved {noi[:4]}")
+        noi = [k for k in old if k[0] == A_ and k[1].lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == str(s["noi"]) and isinstance(old[k], (int, float)) and abs(old[k] - (new.get(k) or 0)) > .5]
+        own = [k for k, v in new.items() if k[0] == "Checks" and v is False]      # the model's own checks tab
+        if err or lost or noi or own:
+            raise RuntimeError(f"calculated file failed its checks: errors {err[:4]}, blanks {lost[:4]}, NOI moved {noi[:4]}, model checks {own}")
     paid = {}
     for per, _, typ, amt in rows:
         paid[per.year] = paid.get(per.year, 0) + (amt + (s["amf"] if typ == "Regular" else 0)) / s["share"]
+    y0 = min(paid) if monthly else Y0
     for y, v in paid.items():
-        t = new.get((TAB, f"E{R0 + y - Y0}"))
+        t = new.get((TAB, f"E{R0 + y - y0}"))
         if t is None or abs(t - v) > 1:
             raise RuntimeError(f"{y}: tab {t} does not tie to the ledger {v:,.0f}")
     ly = rows[-1][0].year
-    out.update(updated=not same, irr=new[(S, s["irr"])], emx=new[(S, s["emx"])], year=ly, paid_for_returns=round(paid[ly], 2),
-               used_before=old.get((A, f"{s['cols'][ly]}{s['used']}")), used=new.get((A, f"{s['cols'][ly]}{s['used']}")),
-               ahead=round(new.get((TAB, f"I{R0 + ly - Y0}")) or 0, 2), committed=bool(commit and not same))
+    out.update(updated=not same, irr=new[irr_], emx=new[emx_], year=ly, paid_for_returns=round(paid[ly], 2),
+               ahead=round(new.get((TAB, f"I{R0 + ly - y0}")) or 0, 2), committed=bool(commit and not same))
     if not same and commit:
         if os.path.getmtime(f) != stamp:
             raise RuntimeError("the workbook changed while this ran; run again")
@@ -294,12 +366,16 @@ def update_work(work, res, commit):
                 continue
             tot = lambda *t: round(sum(float(i["amt"]) for i in x if i["etype"] in t))
             dist, cap, amf = tot("distribution"), tot("return_of_capital", "capital_event"), tot("amf_paid")
-            incl = pid == "recUUsUChvL3yQ96g"          # 340: shown at the property level, fee included
+            incl = pid == M340          # 340: what the property paid all owners, the JVs' fees included
             last = max(i["last_p"] for i in x)[:7]
-            e = {"year": yr, "distributed": dist + cap + (amf if incl else 0), "amf": amf, "confidence": "ledger",
-                 "source": f"Jan-{MON[int(last[5:]) - 1]} {yr}, Investor Waterfalls ledger (AppFolio batches): distributions {dist:,}"
-                           + (f" + sale / refinance proceeds {cap:,}" if cap else "") + (f" + asset management fee {amf:,} (included)" if incl else f"; asset management fee {amf:,}")
-                           + ("; TIC owners recorded from September 2026 only, so not comparable to the 2025 top line" if incl and yr == 2026 else "")}
+            if incl:
+                top_line = [b for b in batches(SPEC[M340]["batches"]) if b[0].year == yr]
+                dist, cap = round(sum(b[3] for b in top_line)), 0
+                src = f"AppFolio batches paid by the property to all owners {dist:,}, including the {amf:,} asset management fee the JVs pay from it"
+            else:
+                src = (f"Investor Waterfalls ledger (AppFolio batches): distributions {dist:,}" + (f" + sale / refinance proceeds {cap:,}" if cap else "")
+                       + f"; asset management fee {amf:,}")
+            e = {"year": yr, "distributed": dist + cap, "amf": amf, "confidence": "ledger", "source": f"Jan-{MON[int(last[5:]) - 1]} {yr}, {src}"}
             if cap: e["capital"] = cap
             if incl: e["amf_included"] = amf
             if cur is None or (cur["distributed"], cur["amf"]) != (e["distributed"], e["amf"]):

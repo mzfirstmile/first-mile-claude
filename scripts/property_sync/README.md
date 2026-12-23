@@ -345,7 +345,14 @@ It runs inside the AppFolio import on the 1st and inside `run_monthly.py gl`; a 
   so the tab takes the $131,250 only. Paramus Plaza's batch has $0 in AppFolio's Fee column; its returns are before the fee, so $5,200 is added
   back once. Checked against AppFolio's own breakdown (click a batch amount) on 12/23/2026, all six JVs with a fee in the ledger split.
 - Tax-return years in `distribution_history.json` are never touched, only rows with confidence `ledger`.
-- 340 Mt Kemble and Red Bank returns do not use actual distributions (their models use all cash flow). Changing that is Morris's decision.
+- **340 Mt Kemble (linked 2026-12-23, Morris):** month by month. Paid months in Monthly CF row 101 read the tab, fed by AppFolio's property-level
+  "340 Mt Kemble" batches (`iw_appfolio_batches`, back to the first one, 2/24/2025), before the fees the JVs pay; the model has no fee. Cash kept
+  or overpaid carries in the model's own balance (row 104) into later distributions, so the multiple does not move, only timing. A shortfall in
+  the 12 months after the last payment is repaid from cash flow, not shown as a capital call (row 100). The file has charts and data tables:
+  edit it only through `xl_patch.py`, never save it with openpyxl. The model's Checks tab must stay all TRUE.
+- 340's 2025 distribution on the site ($3,604,285) is FM 340 Kemble LLC's tax return; the property paid all owners $3,985,000 per AppFolio. 2026 is
+  the property-level figure. Open question for Morris.
+- Red Bank returns do not use actual distributions (its model uses all 2026 cash flow).
 - New file version or column: update `uw_check.py` SPEC (file) and SPEC here (rows, columns). Close the workbook in Excel first.
 
 ## Underwriting first, then the PDF (Morris 2026-12-23)
