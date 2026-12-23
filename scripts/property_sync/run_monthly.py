@@ -171,6 +171,9 @@ def layout_check():
 
 
 def cmd_pdfs(_):
+    # underwriting first, then the PDF (Morris 2026-12-23): stop if any NOI differs from its underwriting file
+    if subprocess.run([sys.executable, str(Path(__file__).with_name("uw_check.py")), str(JOB_DIR / "work")]).returncode:
+        sys.exit("PDFs not built: update the underwriting first, then make the forecast files match it")
     y, m = target_month()
     label = dt.date(y, m, 1).strftime("%Y-%m")
     out_dir = JOB_DIR / "pdfs" / label

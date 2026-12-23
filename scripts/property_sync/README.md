@@ -331,3 +331,11 @@ the underwriting do not. `ga.json` in the work folder holds G&A by year; it show
 workbook is loaded in `next_year_cf.json`, add its G&A back with a `changes` row. Every month the next-year NOI on the
 site and PDF must equal the ongoing underwriting to the dollar, and the narrative walks it from the approved budget.
 A lease added to next-year rent brings its TI and commission into the capital plan and cash plan too.
+
+## Underwriting first, then the PDF (Morris 2026-12-23)
+The ongoing underwriting file is the source of truth. Each month: update the underwriting (actuals tab, next-year forecast tab,
+new leases, recoveries, loan), recalculate it, then copy its numbers into the forecast files. Never put a newer accounting
+forecast or a lease correction into the PDF only. `uw_check.py <work>` compares NOI for every year with each file (and that cash
+after debt adds up); `run_monthly.py pdfs` runs it and refuses to build on a mismatch. When a file gets a new version, update its
+pattern in `uw_check.py` and `exit_caps.py`. 340 Mt Kemble and 1700 carry a "2027 Forecast" tab (budget by month + adjustments)
+that feeds Monthly CF; add the same tab for the next year when its budget is approved. Prior versions go to the folder's Archive.
