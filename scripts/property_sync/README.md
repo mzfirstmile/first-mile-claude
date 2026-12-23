@@ -350,8 +350,9 @@ It runs inside the AppFolio import on the 1st and inside `run_monthly.py gl`; a 
   or overpaid carries in the model's own balance (row 104) into later distributions, so the multiple does not move, only timing. A shortfall in
   the 12 months after the last payment is repaid from cash flow, not shown as a capital call (row 100). The file has charts and data tables:
   edit it only through `xl_patch.py`, never save it with openpyxl. The model's Checks tab must stay all TRUE.
-- 340's 2025 distribution on the site ($3,604,285) is FM 340 Kemble LLC's tax return; the property paid all owners $3,985,000 per AppFolio. 2026 is
-  the property-level figure. Open question for Morris.
+- 340's distributions are property-level in every year (Morris 2026-12-23): 2025 = $3,985,000 per AppFolio, not the $3,604,285 on FM 340 Kemble LLC's
+  tax return, which covers that entity only. Do not reset it from the return. `amf_included` marks the fee inside the amount; finalize.py takes it
+  out of the "net of the fee" row, so fee + net = the total paid.
 - Red Bank returns do not use actual distributions (its model uses all 2026 cash flow).
 - New file version or column: update `uw_check.py` SPEC (file) and SPEC here (rows, columns). Close the workbook in Excel first.
 

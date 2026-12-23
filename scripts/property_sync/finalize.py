@@ -261,7 +261,9 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
         if row.get("noi") is not None and str(y) in ((pnl or {}).get("partial") or {}):   # first year of ownership, books from the closing date
             row["partial"] = pnl["partial"][str(y)]
         if pid not in NO_DISTRIBUTIONS and y in dh:
-            row.update(distributed=dh[y].get("distributed"), amf=dh[y].get("amf"), capital=dh[y].get("capital"),
+            # the row is "net of the fee": take out a fee that is inside the amount (340), it has its own line
+            net = None if dh[y].get("distributed") is None else dh[y]["distributed"] - (dh[y].get("amf_included") or 0)
+            row.update(distributed=net, amf=dh[y].get("amf"), capital=dh[y].get("capital"),
                        distribution_source=dh[y].get("source"), distribution_confidence=dh[y].get("confidence"))
         if len(row) > 1:
             hist.append(row)
