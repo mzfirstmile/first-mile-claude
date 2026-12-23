@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Monthly AppFolio IM distribution-batch sync for the Investor Waterfalls module.
 
-Run by the Claude scheduled task "AppFolio distribution batches" (desktop app) around the 23rd:
-  1. `should-run`      → exit 0 if today is the first weekday on/after the 23rd (or later in the
+Run by the Claude scheduled task "AppFolio distribution batches" (desktop app) on the 1st, once the
+prior month's distributions have all posted (Morris 2026-12-23; it used to run on the 23rd):
+  1. `should-run`      → exit 0 if today is the first weekday on/after the 1st (or later in the
                           month while this month hasn't synced yet), else exit 3.
   2. Claude opens app.appfolioim.com/1mprop/reporting/distribution_batches in the browser pane and
      clicks "Download as CSV" (or rebuilds the CSV from the page table).
@@ -70,15 +71,15 @@ def save_state(s):
 
 
 # ── schedule gate ─────────────────────────────────────────
-def first_weekday_on_or_after_23(d):
-    x = d.replace(day=23)
+def first_weekday_of_month(d):
+    x = d.replace(day=1)
     while x.weekday() >= 5:
         x += dt.timedelta(days=1)
     return x
 
 def should_run(today=None):
     today = today or dt.date.today()
-    if today < first_weekday_on_or_after_23(today):
+    if today < first_weekday_of_month(today):
         return False
     return state().get('last_success_month') != today.strftime('%Y-%m')
 
@@ -221,7 +222,7 @@ def do_import(path, test=False):
         body.append('<p><b>AppFolio investments not linked to a vehicle</b> (link or hide them on the AppFolio check tab):</p><ul>'
                     + ''.join(f'<li>{html.escape(k)} — {len(v)} batch{"es" if len(v) != 1 else ""}, ${sum(b["amount"] for b in v):,.2f}</li>' for k, v in unlinked.items()) + '</ul>')
     if not new:
-        body.append('<p>No new batches since the last sync — if a distribution went out this month, check that it was posted in AppFolio.</p>')
+        body.append('<p>No new batches since the last sync — if a distribution went out last month, check that it was posted in AppFolio.</p>')
     body.append(f'<p><a href="{PORTAL}">Open Investor Waterfalls → AppFolio check</a></p>')
     send_email(f'[AppFolio] Distribution batches synced — {len(new)} new' + (f', {len(flags)} to review' if flags else ''), ''.join(body))
     print(json.dumps({'parsed': len(batches), 'new': len(new), 'actions': len(actions), 'flags': len(flags), 'unlinked': list(unlinked), 'saved': dest}))
@@ -238,7 +239,7 @@ def login_needed(reason='sign-in'):
             '<li>In that session\'s <b>Browser</b> pane (right side), go to '
             f'<a href="{APPFOLIO_URL}">{APPFOLIO_URL}</a>.</li>'
             '<li>Sign in with your AppFolio email and password, enter the code AppFolio texts/emails you, and tick <b>Remember this device</b>.</li>'
-            '<li>Back on the scheduled task, click <b>Run now</b>. (Or just leave it — it retries automatically every morning until the 28th.)</li></ol>'
+            '<li>Back on the scheduled task, click <b>Run now</b>. (Or just leave it — it retries automatically every morning until the 6th.)</li></ol>'
             '<p>Only you can type the password and code — the assistant never stores or enters them.</p>')
     send_email('[AppFolio] Sign-in needed for the monthly distribution sync', body)
     s['login_email_sent'] = today; save_state(s)
@@ -248,7 +249,7 @@ def login_needed(reason='sign-in'):
 def failed(msg):
     send_email('[AppFolio] Monthly distribution sync failed',
                f'<p>The monthly AppFolio sync hit an error:</p><pre style="white-space:pre-wrap">{html.escape(msg)}</pre>'
-               '<p>It retries automatically every morning through the 28th. You can also upload the CSV yourself on '
+               '<p>It retries automatically every morning through the 6th. You can also upload the CSV yourself on '
                f'<a href="{PORTAL}">Investor Waterfalls → AppFolio check</a>.</p>')
     print('failure email sent')
 
