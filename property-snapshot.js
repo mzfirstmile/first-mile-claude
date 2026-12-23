@@ -185,7 +185,7 @@
   }
 
   // ── forecast / annual cash flow ──
-  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', 'cash flow forecast': 'Cash-flow fcst', uw: 'UW', estimate: 'Estimate', 'in-place leases': 'In-place leases' };
+  const BASIS = { actual: 'Actual', 'actual+budget': 'Act + Bgt', budget: 'Budget', 'cash flow forecast': 'UW', uw: 'UW', estimate: 'Estimate', 'in-place leases': 'In-place leases' };
   function forecastColumns(fc) {
     const d = (fc && fc.data) || {};
     const hist = (d.history || []).map(h => ({ ...h, _hist: true, basis: 'actual' }));
@@ -543,7 +543,7 @@
     const kpis = `<div class="ps-wrap ps-kpis" style="gap:22px">
       <div class="ps-kpi"><b>${st ? pct(st.data.occupancy_pct) : '—'}</b><span>Occupied today</span></div>
       <div class="ps-kpi"><b>${fy ? fmtM(fy.noi) : '—'}</b><span>${curY} NOI (${fy && fy.basis === 'estimate' ? 'full-year est.' : 'act + bgt'})</span></div>
-      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (${ny && ny.basis === 'cash flow forecast' ? 'cash-flow fcst' : 'budget'})${ny && ny.free_rent ? ' · ANOI ' + fmtM(ny.anoi) : ''}</span></div>
+      <div class="ps-kpi"><b>${ny ? fmtM(ny.noi) : '—'}</b><span>${curY + 1} NOI (${ny && ny.basis === 'budget' ? 'budget' : ny && ny.basis === 'in-place leases' ? 'signed leases' : 'UW'})${ny && ny.free_rent ? ' · ANOI ' + fmtM(ny.anoi) : ''}</span></div>
       <div class="ps-kpi"><b>${cash ? fmtM(cash.data.reserves_total) : '—'}</b><span>Reserves</span>${cash ? reserveSplit(cash.data) : ''}</div></div>`;
     const uo = fc && fc.data && fc.data.uw_original, rt = fc && fc.data && fc.data.returns;
     const plan = uo && uo.irr != null ? (() => {
@@ -566,7 +566,7 @@
         </div></div>${foot(1)}</div>`;
     const p2 = `<div class="rp-page">${head('Annual cash flow, NOI forecast & capital plan')}
       <div class="rp-body" style="grid-template-rows:auto 1fr">
-        <div class="rp-box rp-cf"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} budget or latest cash-flow forecast, then ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
+        <div class="rp-box rp-cf"><h3>Annual cash flow — prior years actual, ${curY} actual + budget, ${curY + 1} and later from the ongoing underwriting</h3>${forecastHTML(fc, { compact: true })}</div>
         <div class="rp-small" style="display:grid;grid-template-columns:1.25fr 1fr;gap:.18in;min-height:0">
           <div class="rp-box" style="overflow:hidden"><h3>${ny ? curY + 1 : ''} capital plan by project</h3>${capexHTML(fc, { compact: true })}</div>
           <div class="rp-box" style="overflow:hidden"><h3>${esc((cash && cash.data.next_year && cash.data.next_year.label) || 'Cash plan')}</h3>${cash && cash.data.next_year ? splitPlan(planRows(cash.data, fc) + (cash.data.next_year.surplus_shortage != null ? `<tr class="k"><td>Surplus / (shortage)</td><td class="${cash.data.next_year.surplus_shortage < 0 ? 'neg' : ''}">${fmtD(cash.data.next_year.surplus_shortage)}</td></tr>` : '')) : '<div class="ps-sub">No next-year cash plan on file.</div>'}
@@ -675,7 +675,7 @@
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
             <li><b>Exit cap</b> prices the sale on NOI of the 12 months after it; <b>implied cap</b> is NOI of the 12 months before it ÷ the same price. Free rent is added back in both. The five NJ deals’ projected returns deduct NJ’s 3.5% seller fee; the at-closing figures do not, except Deforest’s.</li>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
-            <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
+            <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI matches the ongoing underwriting (575 Broadway: its 10-year cash flow; 41 Flatbush: signed leases only).</li>
             <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity basis: contributed equity less what refinances and parcel sales have returned. 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>
             ${notes}</ul></div>
         </div></div>
