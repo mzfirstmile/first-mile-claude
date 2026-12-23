@@ -10,12 +10,13 @@ prior month's distributions have all posted (Morris 2026-12-23; it used to run o
      If AppFolio asks to sign in / for an OTP → `login-needed` (emails Morris instructions, once a day).
   3. `import <csv>`    → saves the CSV to Dropbox, loads new batches into iw_appfolio_batches,
                           adds missing ledger rows for vehicles linked to an AppFolio investment,
-                          stamps paid dates, and emails Morris a summary.
+                          stamps paid dates, updates the ongoing underwriting files and snapshot inputs
+                          (property_sync/uw_distributions.py), and emails Morris a summary.
 
 No secrets here: the Supabase anon (publishable) key is read from ~/fm-jobs/supabase_anon_key.
 Investor names/amounts only ever live in the database, the Dropbox file and the email.
 """
-import csv, datetime as dt, html, json, os, re, shutil, sys, urllib.request, urllib.error
+import csv, datetime as dt, html, json, os, re, shutil, subprocess, sys, urllib.request, urllib.error
 
 SUPABASE_URL = 'https://qrtleqasnhbnruodlgpt.supabase.co'
 KEY_FILE = os.path.expanduser('~/fm-jobs/supabase_anon_key')
@@ -121,6 +122,34 @@ def parse_csv(path):
     return out
 
 
+# ── underwriting ──────────────────────────────────────────
+def update_underwriting():
+    """Carry the ledger's distributions into the ongoing underwriting files and the snapshot inputs.
+    Returns (email html, short status). Never raises: the import itself is already done."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'property_sync', 'uw_distributions.py')
+    try:
+        r = subprocess.run([sys.executable, script, '--commit'], capture_output=True, text=True, timeout=400)
+        d = json.loads(r.stdout)
+    except Exception as e:
+        return f'<p><b style="color:#b91c1c">Underwriting files not updated:</b> {html.escape(str(e)[:300])}. The monthly snapshot job tries again on the 15th.</p>', 'failed'
+    cell = lambda c: f'<td style="padding:4px 10px;border-bottom:1px solid #eee">{c}</td>'
+    rows = []
+    for u in d['underwriting']:
+        if 'error' in u:
+            rows.append(cell(html.escape(u['property'])) + f'<td colspan=4 style="padding:4px 10px;color:#b91c1c">Not updated: {html.escape(u["error"])}</td>')
+            continue
+        gap = u['ahead']
+        rows.append(cell(html.escape(u['property'])) + cell(f"{u['year']}: ${u['paid_for_returns']:,.0f}")
+                    + cell('–' if not gap else f"${abs(gap):,.0f} {'more' if gap > 0 else 'less'} than underwritten to date")
+                    + cell(f"{u['irr_before']:.2%} → {u['irr']:.2%}" if u['updated'] else f"{u['irr']:.2%} (no change)") + cell(f"{u['emx']:.2f}x"))
+    err = [m for m in d['snapshot_inputs'] if m.startswith('ERROR')]
+    body = ('<p><b>Ongoing underwriting</b> (Actual Distributions tab; the monthly snapshot PDFs pick this up)</p>'
+            '<table style="border-collapse:collapse;font-size:13px"><tr><th align=left>Property</th><th align=left>Paid, 100% of JV</th><th align=left>Against underwriting</th>'
+            '<th align=left>IRR</th><th align=left>Multiple</th></tr>' + ''.join(f'<tr>{r}</tr>' for r in rows) + '</table>'
+            + ''.join(f'<p style="color:#b91c1c">{html.escape(m)}</p>' for m in err))
+    return body, 'failed' if err or any('error' in u for u in d['underwriting']) else 'ok'
+
+
 # ── import ────────────────────────────────────────────────
 def do_import(path, test=False):
     """test=True: parse + compare only — no Dropbox copy, no DB writes, no email, no state change."""
@@ -208,7 +237,8 @@ def do_import(path, test=False):
     s = state(); s['last_success_month'] = today.strftime('%Y-%m'); s['last_success_at'] = dt.datetime.now().isoformat(timespec='seconds')
     s['last_file'] = dest; save_state(s)
 
-    # 4. summary email
+    # 4. underwriting files + snapshot inputs, then the summary email
+    uw_html, uw_status = update_underwriting()
     flags = [a for a in actions if a[4]]
     tr = lambda cells: '<tr>' + ''.join(f'<td style="padding:4px 10px;border-bottom:1px solid #eee">{c}</td>' for c in cells) + '</tr>'
     body = [f'<p>Monthly AppFolio sync ran on {today:%b %d, %Y}. The Distribution Batches report is saved in Dropbox '
@@ -223,9 +253,10 @@ def do_import(path, test=False):
                     + ''.join(f'<li>{html.escape(k)} — {len(v)} batch{"es" if len(v) != 1 else ""}, ${sum(b["amount"] for b in v):,.2f}</li>' for k, v in unlinked.items()) + '</ul>')
     if not new:
         body.append('<p>No new batches since the last sync — if a distribution went out last month, check that it was posted in AppFolio.</p>')
+    body.append(uw_html)
     body.append(f'<p><a href="{PORTAL}">Open Investor Waterfalls → AppFolio check</a></p>')
     send_email(f'[AppFolio] Distribution batches synced — {len(new)} new' + (f', {len(flags)} to review' if flags else ''), ''.join(body))
-    print(json.dumps({'parsed': len(batches), 'new': len(new), 'actions': len(actions), 'flags': len(flags), 'unlinked': list(unlinked), 'saved': dest}))
+    print(json.dumps({'parsed': len(batches), 'new': len(new), 'actions': len(actions), 'flags': len(flags), 'unlinked': list(unlinked), 'underwriting': uw_status, 'saved': dest}))
 
 
 def login_needed(reason='sign-in'):

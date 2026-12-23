@@ -114,7 +114,14 @@ def cmd_gl(a):
     s["status_by_property"] = status
     s["first_pass" if dt.date.today().day < 20 else "recheck"] = dt.datetime.now().isoformat(timespec="seconds")
     save_state(st)
-    print(json.dumps({"target": tkey(y, m), "log": str(log), "properties": status}, indent=1))
+    # distributions paid (Investor Waterfalls ledger) → ongoing underwriting + snapshot inputs
+    r = subprocess.run([sys.executable, str(Path(__file__).parent / "uw_distributions.py"), "--commit"], capture_output=True, text=True)
+    log.open("a").write("\n== distributions ==\n" + r.stdout + r.stderr)
+    try:
+        dist = json.loads(r.stdout)
+    except ValueError:
+        dist = {"error": (r.stderr or r.stdout)[-400:]}
+    print(json.dumps({"target": tkey(y, m), "log": str(log), "properties": status, "distributions": dist}, indent=1))
 
 
 def _server():

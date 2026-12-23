@@ -119,7 +119,8 @@ Signs: cash in positive, cash out negative (as in the workbooks).
    from the 1st the target is the next month.
 2. `python3 run_monthly.py gl` — loads approved budgets + every closed month it can find
    (`sync_gl.py --commit`), and records per property whether last month is closed.
-   On the 20th only the properties still open are re-synced.
+   On the 20th only the properties still open are re-synced. It also runs `uw_distributions.py --commit`
+   (section "Distributions paid"); if it reports an error, fix that before refreshing the snapshots.
 3. `python3 run_monthly.py preflight` — exit code 2 = inputs are missing (books, balance
    sheet, budget, distributions, closing UW); it has emailed Morris the list. Stop there and
    report; build only after he fixes them or replies to go ahead (`--ignore` to override).
@@ -331,6 +332,21 @@ the underwriting do not. `ga.json` in the work folder holds G&A by year; it show
 workbook is loaded in `next_year_cf.json`, add its G&A back with a `changes` row. Every month the next-year NOI on the
 site and PDF must equal the ongoing underwriting to the dollar, and the narrative walks it from the approved budget.
 A lease added to next-year rent brings its TI and commission into the capital plan and cash plan too.
+
+## Distributions paid → underwriting → PDF (Morris 2026-12-23)
+`uw_distributions.py --commit` rebuilds the "Actual Distributions" tab of the 61 S Paramus and Paramus Plaza underwriting from the
+Investor Waterfalls ledger, recalculates the file in Excel (old copy → Archive) and carries the IRR, multiple and distributions into
+the work folder (`returns`, `distribution`, `distribution_history.json`; also 340 and Red Bank history), then runs `exit_caps.py`.
+It runs inside the AppFolio import on the 1st and inside `run_monthly.py gl`; a second run changes nothing. `finalize.py` + push come after.
+
+- **Rule in the workbook:** a year uses what was paid once all 12 months are in; until then the underwriting's figure, or the amount paid if
+  already higher. The sale year and years the underwriting shows short of cash stay at the underwriting.
+- **Asset management fee, never count it twice:** AppFolio's 61 S batch ($183,750) includes the $52,500 fee, and the underwriting deducts that fee,
+  so the tab takes the $131,250 only. Paramus Plaza's batch has $0 in AppFolio's Fee column; its returns are before the fee, so $5,200 is added
+  back once. Checked against AppFolio's own breakdown (click a batch amount) on 12/23/2026, all six JVs with a fee in the ledger split.
+- Tax-return years in `distribution_history.json` are never touched, only rows with confidence `ledger`.
+- 340 Mt Kemble and Red Bank returns do not use actual distributions (their models use all cash flow). Changing that is Morris's decision.
+- New file version or column: update `uw_check.py` SPEC (file) and SPEC here (rows, columns). Close the workbook in Excel first.
 
 ## Underwriting first, then the PDF (Morris 2026-12-23)
 The ongoing underwriting file is the source of truth. Each month: update the underwriting (actuals tab, next-year forecast tab,
