@@ -25,6 +25,7 @@ from common import lit, sql  # noqa: E402
 from gl_totals import totals  # noqa: E402
 
 RESERVE_POLICY = {}   # reserve_policy.json: {pid: {year, deposits:[{label, amount, kind}], hold_floor, distribute_surplus}}
+GA = {}   # ga.json {pid: {year: $}}: non-recoverable G&A, shown below NOI in every year (never inside it)
 CF_NEXT_YEAR = {}   # next_year_cf.json in the work folder: {pid: {year, revenue, opex, noi, free_rent, narrative, source}}
 NO_DISTRIBUTIONS = {"recxF4R64gbb5Sowj", "rec5piW2SopCp4Z1b"}   # 575 Broadway, 41 Flatbush – FM manages, no ownership
 SKIP_BOOKS = {"recRBRiverCentr01"}                # Red Bank: Paramount COA, not loaded by sync_gl
@@ -211,6 +212,7 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
     gl = totals(pid, years)
     warn = []
     for y in data["years"]:
+        y["ga"] = (GA.get(pid) or {}).get(str(y["year"]))
         g = gl.get(y["year"]) or gl.get(str(y["year"]))
         if pid in SKIP_BOOKS or y["year"] > cur + 1 or not g or not g.get("revenue"):
             continue
@@ -226,7 +228,7 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
         if old and abs(y["noi"] - old) / abs(old) > 0.02:
             warn.append(f"{pid} {y['year']}: NOI workbook {old:,.0f} → books {y['noi']:,.0f}")
         y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0)
-                                          - (y.get("debt_service") or 0) + (y.get("reserve_draw") or 0), 2)
+                                          - (y.get("debt_service") or 0) - (y.get("ga") or 0) + (y.get("reserve_draw") or 0), 2)
     ov = CF_NEXT_YEAR.get(pid)
     if ov:   # the property's latest cash-flow workbook beats the approved budget for next year
         for y in data["years"]:
@@ -243,7 +245,7 @@ def fix_forecast(d, dist, fr_map=None, eq_map=None, pnl=None):
                 if ov.get("narrative"):
                     y["narrative"] = ov["narrative"]
                 y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0)
-                                                  - (y.get("debt_service") or 0) + (y.get("reserve_draw") or 0), 2)
+                                                  - (y.get("debt_service") or 0) - (y.get("ga") or 0) + (y.get("reserve_draw") or 0), 2)
                 warn.append(f"{pid} {y['year']}: NOI from cash-flow workbook {ov['noi']:,.0f} (budget {y['noi_budget'] or 0:,.0f})")
     dh = {r["year"]: r for r in (dist.get(pid) or [])}
     hist = []
@@ -323,7 +325,7 @@ def apply_reserve_policy(snap, d, pol):
     spend = (y.get("capex") or 0) + (y.get("tilc") or 0) + sum(x["amount"] for x in deps if x.get("kind") in ("insurance", "tax"))
     rel = round(min(rel, spend), 2)
     y.update(reserve_deposits=total, reserve_release=rel, reserve_floor_held=hold)
-    y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0) - (y.get("debt_service") or 0)
+    y["cash_flow_after_debt"] = round(y["noi"] - (y.get("capex") or 0) - (y.get("tilc") or 0) - (y.get("debt_service") or 0) - (y.get("ga") or 0)
                                       + (y.get("reserve_draw") or 0) - total + rel, 2)
     out = [f"{snap['property_id']} {yr}: reserve deposits {total:,.0f}, released back {rel:,.0f}" + (" (floor held)" if hold else "")]
     cf = d / f"{snap['property_id']}_cash.json"
@@ -369,6 +371,8 @@ def main():
     # the underwriting at acquisition, shown against today's numbers
     if (d / "reserve_policy.json").exists():
         RESERVE_POLICY.update(json.loads((d / "reserve_policy.json").read_text()))
+    if (d / "ga.json").exists():
+        GA.update(json.loads((d / "ga.json").read_text()))
     if (d / "next_year_cf.json").exists():
         CF_NEXT_YEAR.update(json.loads((d / "next_year_cf.json").read_text()))
     uw_map = json.loads((d / "closing_uw.json").read_text()) if (d / "closing_uw.json").exists() else {}
@@ -383,7 +387,7 @@ def main():
     ex_map = json.loads((d / "exit_cap.json").read_text()) if (d / "exit_cap.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json", "exit_cap.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json", "exit_cap.json", "ga.json"):
             continue
         snap = json.loads(f.read_text())
         if not isinstance(snap, dict):   # helper lists such as debt_senior.json

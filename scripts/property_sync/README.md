@@ -323,3 +323,11 @@ implied cap = NOI of the 12 months BEFORE it / the same price; free rent added b
   the 2028 NVA sale) and Deforest deduct the 3.5% NJ Graduated Percent Fee on top of the model's selling cost. Closing
   underwriting is not restated. Add it to any new NJ deal. Deforest: its 4.5% selling cost already includes the fee
   (Morris 2026-12-23), so nothing is added there.
+
+## NOI is before non-recoverable G&A in every year (Morris 2026-12-23)
+
+Accounting's cash-flow workbooks take G&A (GL 7061-7099) out before "Net Operating Income"; the budgets, the books and
+the underwriting do not. `ga.json` in the work folder holds G&A by year; it shows on its own line below NOI. When a new
+workbook is loaded in `next_year_cf.json`, add its G&A back with a `changes` row. Every month the next-year NOI on the
+site and PDF must equal the ongoing underwriting to the dollar, and the narrative walks it from the approved budget.
+A lease added to next-year rent brings its TI and commission into the capital plan and cash plan too.

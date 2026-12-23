@@ -235,6 +235,7 @@
       ${row('Net operating income', 'noi', 'k')}
       ${cols.some(c => c.free_rent) ? `${row('&nbsp;&nbsp;Free rent included in NOI', 'free_rent')}
       ${row('Adjusted NOI (ANOI, free rent added back)', 'anoi', 'k')}` : ''}
+      ${cols.some(c => c.ga) ? row('Non-recoverable G&amp;A', 'ga', '', fmtK, -1) : ''}
       ${row('Capital projects', 'capex', '', fmtK, -1)}
       ${row('TI &amp; leasing commissions', 'tilc', '', fmtK, -1)}
       ${row('Debt service', 'debt_service', '', fmtK, -1)}
