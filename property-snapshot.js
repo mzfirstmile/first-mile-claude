@@ -672,7 +672,7 @@
           <div class="rp-box"><h3>Levered IRR — at closing (grey) vs projected now (blue)</h3>${bars}</div>
           <div class="rp-box"><h3>Levered IRR and multiple by exit cap</h3>${capGrid}</div>
           <div class="rp-box pf-notes"><h3>How to read this</h3><ul>
-            <li><b>Exit cap</b> prices the sale on NOI of the 12 months after it; <b>implied cap</b> is NOI of the 12 months before it ÷ the same price. Free rent is added back in both. The five NJ deals’ projected returns deduct NJ’s 3.5% seller fee; the at-closing figures do not.</li>
+            <li><b>Exit cap</b> prices the sale on NOI of the 12 months after it; <b>implied cap</b> is NOI of the 12 months before it ÷ the same price. Free rent is added back in both. The five NJ deals’ projected returns deduct NJ’s 3.5% seller fee; the at-closing figures do not, except Deforest’s.</li>
             <li><b>Projected now</b> = the property's current ongoing underwriting (latest operating results, leasing and capital plan through the planned sale). <b>At closing</b> = the underwriting file the deal was approved on.</li>
             <li>${curY} NOI is actual through the last closed month plus budget; ${curY + 1} NOI is the latest accounting cash-flow forecast where one exists, otherwise the approved budget or underwriting.</li>
             <li><b>Gross</b> = what the property distributes; the <b>asset-management fee</b> goes to First Mile out of it; <b>net</b> is what investors receive. RoE = that amount ÷ the equity basis: contributed equity less what refinances and parcel sales have returned. 575 Broadway and 41 Flatbush have no First Mile ownership, so no distributions or returns are shown.</li>

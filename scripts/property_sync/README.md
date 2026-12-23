@@ -321,4 +321,5 @@ implied cap = NOI of the 12 months BEFORE it / the same price; free rent added b
   `irr_note` and `cfad_after_amf` in `closing_uw.json`; the site then compares cash flow after the fee on both sides.
 - **NJ seller fee (Morris 2026-12-22):** projected sales of 61 S Paramus, Paramus Plaza, 340 Mt Kemble, Red Bank (exit and
   the 2028 NVA sale) and Deforest deduct the 3.5% NJ Graduated Percent Fee on top of the model's selling cost. Closing
-  underwriting is not restated. Add it to any new NJ deal. Deforest has its own copy, "... v21 11.18 with NJ seller fee".
+  underwriting is not restated. Add it to any new NJ deal. Deforest: its 4.5% selling cost already includes the fee
+  (Morris 2026-12-23), so nothing is added there.

@@ -39,8 +39,8 @@ SPEC = {
                               dates=("Monthly CF", 4, "C", "EE"), price=("Summary", "H20"), cap=("Summary", "H17"), cost=.03, t12_rows=[(119, 1), (39, -1)]),
     "recRBRiverCentr01": dict(file="2.1*/Red Bank*/Und*/*12.22.26.xlsx", cf=("Summary", 62, "B", "L"), dates=None, sale="2030-12-31",
                               price=("Summary", "C29"), cap=("Summary", "C27"), cost=.035, t12=[("Cash Flows", "G38", 1)]),   # NJ fee only: the file takes no other selling cost off its exit
-    "prop_deforest": dict(file="2.1*/1 & 25*/0*/H*/*v21 11.18 with NJ seller fee.xlsx", cf=("Equity Waterfall", 17, "C", "EE"),
-                          dates=("Equity Waterfall", 13, "C", "EE"), price=("Summary", "H20"), cap=("Summary", "H16"), cost=.08, t12_rows=[(145, 1), (47, -1)]),
+    "prop_deforest": dict(file="2.1*/1 & 25*/0*/H*/*v21 11.18.xlsx", cf=("Equity Waterfall", 17, "C", "EE"),
+                          dates=("Equity Waterfall", 13, "C", "EE"), price=("Summary", "H20"), cap=("Summary", "H16"), cost=.045, t12_rows=[(145, 1), (47, -1)]),
     "prop_132_40_metropolitan": dict(file="2.2*/132*/**/*cenarios v4*.xlsx", cf=("3 Scenario - Modeling", 48, "C", "H"), dates=None,
                                      sale="2031-12-31", price=("3 Scenario - Modeling", "H11"), cap=("3 Scenario - Modeling", "B5"), cost=.04, t12=[("3 Scenario - Modeling", "H9", 1)]),
     "prop_60_18_metropolitan": dict(file="2.2*/60-18*/**/60-18 Metro Uw 12.22.26.xlsx", cf=("Summary", 49, "S", "DK"),
