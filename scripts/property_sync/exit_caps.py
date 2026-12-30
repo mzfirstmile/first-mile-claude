@@ -26,24 +26,24 @@ A61 = "Annual CF - Current Q4 2026"
 # NJ deals: 4.5% all-in = 1% selling costs + the 3.5% NJ Graduated Percent Fee (Morris 2026-12-23)
 # dates None = yearly periods with a plain IRR · sale: date when the file has no dated columns
 SPEC = {
-    "recqfxJfdqCXCLOuD": dict(file="2.1*/61 S*/0*/H*/Ongoing*/61 SP*v12 2026.xlsx", cf=("Current Returns Summary", 73, "D", "N"),
+    "recqfxJfdqCXCLOuD": dict(file="2.1*/61 S*/0*/H*/Ongoing*/61 SP*v13 2026.xlsx", cf=("Current Returns Summary", 73, "D", "N"),
                               dates=("Current Returns Summary", 9, "D", "N"), price=(A61, "C80"), cap=("Assumptions", "C8"), cost=.045,
                              
                               t12=[(A61, "I34", 1)]),
-    "recQX1kpeJKqIzvkU": dict(file="2.1*/Paramus Plaza/0*/H*/ongoing*/*v8 2026.xlsx", cf=("Current Returns Summary", 67, "D", "L"),
+    "recQX1kpeJKqIzvkU": dict(file="2.1*/Paramus Plaza/0*/H*/ongoing*/*v9 2026.xlsx", cf=("Current Returns Summary", 67, "D", "L"),
                               dates=("Current Returns Summary", 9, "D", "L"), labels="Exit Cap Sensitivity", cost=.045,
                               t12=[(A61, "K32", .5), (A61, "L32", 1)]),
-    "recUUsUChvL3yQ96g": dict(file="2.1*/340*/0*/H*/340 Ongoing*/*2026 actuals.xlsx", cf=("Monthly CF", 105, "C", "EE"),
+    "recUUsUChvL3yQ96g": dict(file="2.1*/340*/0*/H*/340 Ongoing*/*2026 actuals v2.xlsx", cf=("Monthly CF", 105, "C", "EE"),
                               dates=("Monthly CF", 4, "C", "EE"), price=("Summary", "H18"), cap=("Summary", "H15"), cost=.045, t12_rows=[(31, 1), (9, -1)]),
-    "recF3zFKbY4wJ4P40": dict(file="2.1*/1700*/0*/H*/ReCap*/2026/*V14*.xlsx", cf=("Monthly CF", 251, "C", "EE"),
+    "recF3zFKbY4wJ4P40": dict(file="2.1*/1700*/0*/H*/ReCap*/2026/*V15*.xlsx", cf=("Monthly CF", 251, "C", "EE"),
                               dates=("Monthly CF", 4, "C", "EE"), price=("Summary", "H20"), cap=("Summary", "H17"), cost=.03, t12_rows=[(119, 1), (39, -1)]),
-    "recRBRiverCentr01": dict(file="2.1*/Red Bank*/Und*/*12.22.26.xlsx", cf=("Summary", 62, "B", "L"), dates=None, sale="2030-12-31",
+    "recRBRiverCentr01": dict(file="2.1*/Red Bank*/Und*/*12.30.26.xlsx", cf=("Summary", 62, "B", "L"), dates=None, sale="2030-12-31",
                               price=("Summary", "C29"), cap=("Summary", "C27"), cost=.045, t12=[("Cash Flows", "G38", 1)]),
-    "prop_deforest": dict(file="2.1*/1 & 25*/0*/H*/*v21 11.18.xlsx", cf=("Equity Waterfall", 17, "C", "EE"),
+    "prop_deforest": dict(file="2.1*/1 & 25*/0*/H*/*v22 12.30.xlsx", cf=("Equity Waterfall", 17, "C", "EE"),
                           dates=("Equity Waterfall", 13, "C", "EE"), price=("Summary", "H20"), cap=("Summary", "H16"), cost=.045, t12_rows=[(145, 1), (47, -1)]),
     "prop_132_40_metropolitan": dict(file="2.2*/132*/**/*cenarios v4*.xlsx", cf=("3 Scenario - Modeling", 48, "C", "H"), dates=None,
                                      sale="2031-12-31", price=("3 Scenario - Modeling", "H11"), cap=("3 Scenario - Modeling", "B5"), cost=.04, t12=[("3 Scenario - Modeling", "H9", 1)]),
-    "prop_60_18_metropolitan": dict(file="2.2*/60-18*/**/60-18 Metro Uw 12.22.26.xlsx", cf=("Summary", 49, "S", "DK"),
+    "prop_60_18_metropolitan": dict(file="2.2*/60-18*/**/60-18 Metro Uw 12.30.26.xlsx", cf=("Summary", 49, "S", "DK"),
                                     dates=("Summary", 7, "S", "DK"), price=("Summary", "M46"), cap=("Summary", "B35"), cost=.04, t12=[("Summary", "M@NOI", 1)]),
 }
 

@@ -358,6 +358,19 @@ def apply_reserve_policy(snap, d, pol):
     return out
 
 
+def apply_income_bridge(snap, b):
+    """Attach the income variance only while it ties to both years' revenue; a stale one is left off."""
+    snap["data"].pop("income_bridge", None)
+    if not b:
+        return
+    rev = {y["year"]: round(y.get("revenue") or 0) for y in snap["data"]["years"]}
+    tie = b["from"] + sum(r["amount"] for r in b["rows"]) == b["to"]
+    if tie and rev.get(b["from_year"]) == b["from"] and rev.get(b["to_year"]) == b["to"]:
+        snap["data"]["income_bridge"] = {**b, "rows": [{k: v for k, v in r.items() if k != "items"} for r in b["rows"]]}
+    else:
+        print(f"WARNING {snap['property_id']}: income variance does not match the forecast; run income_bridge.py")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
@@ -387,9 +400,11 @@ def main():
     cr_map = json.loads((d / "cost_reserve.json").read_text()) if (d / "cost_reserve.json").exists() else {}
     # exit_cap.json (exit_caps.py): returns by exit cap, sale date, exit and implied cap per deal
     ex_map = json.loads((d / "exit_cap.json").read_text()) if (d / "exit_cap.json").exists() else {}
+    # income_bridge.json (income_bridge.py in the job's tools folder): this year's income to next year's, by cause
+    ib_map = json.loads((d / "income_bridge.json").read_text()) if (d / "income_bridge.json").exists() else {}
     warns = []
     for f in sorted(d.glob("*_*.json")):
-        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json", "exit_cap.json", "ga.json"):
+        if f.name in ("distribution_history.json", "free_rent.json", "equity.json", "closing_uw.json", "capex_status.json", "next_year_cf.json", "reserve_policy.json", "pnl_history.json", "cost_reserve.json", "exit_cap.json", "ga.json", "income_bridge.json"):
             continue
         snap = json.loads(f.read_text())
         if not isinstance(snap, dict):   # helper lists such as debt_senior.json
@@ -410,6 +425,7 @@ def main():
                 for m in apply_reserve_policy(snap, d, RESERVE_POLICY[snap["property_id"]]):
                     print("RESERVES:", m)
             apply_stub_cost_reserve(snap["data"], cr_map.get(snap["property_id"], {}))
+            apply_income_bridge(snap, ib_map.get(snap["property_id"]))
         else:
             continue
         f.write_text(json.dumps(snap, indent=1))

@@ -135,6 +135,8 @@ def put_sheet(src, dst, name, after, rows, widths, freeze):
         pos = [html.unescape(re.search(r'name="([^"]*)"', e)[1]) for e in els].index(after) + 1
         sid = max(int(re.search(r'sheetId="(\d+)"', e)[1]) for e in els) + 1
         part, rid = "fmdist", "rIdFMdist"
+        while f"xl/worksheets/{part}.xml" in z.namelist() or f'"{rid}"' in rel:      # the file already has an added sheet
+            part, rid = part + "x", rid + "x"
         wb = wb.replace(els[pos - 1], els[pos - 1] + f'<sheet name="{name}" sheetId="{sid}" r:id="{rid}"/>', 1)
         bump = lambda m: f'{m[1]}"{int(m[2]) + (int(m[2]) >= pos)}"'      # sheet positions used by names and views
         wb = re.sub(r'(localSheetId=)"(\d+)"', bump, wb)

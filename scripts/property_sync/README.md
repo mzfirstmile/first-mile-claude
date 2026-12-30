@@ -363,3 +363,22 @@ forecast or a lease correction into the PDF only. `uw_check.py <work>` compares 
 after debt adds up); `run_monthly.py pdfs` runs it and refuses to build on a mismatch. When a file gets a new version, update its
 pattern in `uw_check.py` and `exit_caps.py`. 340 Mt Kemble and 1700 carry a "2027 Forecast" tab (budget by month + adjustments)
 that feeds Monthly CF; add the same tab for the next year when its budget is approved. Prior versions go to the folder's Archive.
+
+## Income variance, this year to next (Morris 2026-12-30)
+Every property explains the change in income from this year to next year's budget by cause: contractual step-ups, new leases,
+renewals, vacates, free rent, CAM/tax step-ups over the base year, CAM decreases from base year resets, tenant electric, one-time
+billings, other income, and anything not traced to a tenant. Tenants are footnoted with amounts. Never hide a gap in another
+row: it goes in "Not traced to a tenant" with the reason.
+
+- Data: `~/fm-jobs/property-sync/tools/income_bridge.py` writes `income_bridge.json` in the work folder (tenant amounts stay
+  outside this repo). It stops if a property does not tie to both years' revenue, or if the free rent change does not match.
+- Site (Forecast & Cash tab) and partner PDF (page 3 of each property): `finalize.py` attaches it to the forecast. If revenue has
+  moved since, it warns and leaves the table off, and the layout check then reports missing pages. Re-run the builder.
+- Underwriting: `income_variance_tab.py OUT` writes a copy of each file with the "Income Variance" tab (totals are formulas, income
+  links to the file, check row = 0). Recalculate in Excel one at a time, compare every cell with the original, save as a NEW version.
+  Excel drops the file's iterative-calculation setting when the open session has it off: restore the original `calcPr`.
+  132-40 Metropolitan is circular, so Excel changes its sensitivity table: add the tab without recalculating and store the values.
+- Cash report: `cash_forecast_2027.py` prints the same table after each property's cash walk.
+- Each month: move the closed month from budget to actual in the builder, then finalize, push, PDFs. In January change the two years.
+- 41 Flatbush has no underwriting file (site and PDF only). Red Bank's base year resets are not available: Paramount reports
+  recoveries in total.

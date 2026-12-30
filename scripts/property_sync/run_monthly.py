@@ -166,7 +166,7 @@ def layout_check():
     r = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--window-size=1700,1100", "--virtual-time-budget=60000",
                         "--dump-dom", url], capture_output=True, text=True, timeout=240)
     pages = [json.loads(_h.unescape(x)) for x in re.findall(r'data-layout="([^"]*)"', r.stdout)]
-    want = 2 * len(PROPERTIES)
+    want = 3 * len(PROPERTIES)   # stacking, cash flow, income variance
     if len(pages) < want:
         print(f"LAYOUT CHECK INCOMPLETE: {len(pages)} pages read, at least {want} expected")
     n = 0

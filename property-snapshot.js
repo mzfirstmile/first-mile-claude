@@ -15,7 +15,8 @@
 (function () {
   'use strict';
 
-  const CSS = `.ps-cx td{padding-top:1px!important;padding-bottom:1px!important}.ps-cx .ps-pill{padding:0 4px;font-size:.85em}
+  const CSS = `
+  .ps-ivn{margin:8px 0 6px;padding-left:18px;font-size:12px;line-height:1.35}.ps-ivn li{margin:2px 0}.ps-iv sup{font-size:.7em;margin-left:2px}.ps-cx td{padding-top:1px!important;padding-bottom:1px!important}.ps-cx .ps-pill{padding:0 4px;font-size:.85em}
   .ps-wrap{--ps-text:var(--text,#1d2433);--ps-dim:var(--text-dim,#6b7280);--ps-border:var(--border,#e3e6ea);--ps-surface:var(--surface2,#f6f7f9);color:var(--ps-text);font-size:12px}
   .ps-h{font-size:15px;font-weight:700;margin:0 0 2px}
   .ps-sub{font-size:11px;color:var(--ps-dim)}
@@ -449,6 +450,43 @@
     return h + `</div>`;
   }
 
+  // ── income variance: this year's income to next year's, by cause (data.income_bridge, tied to both years' revenue) ──
+  const sgn = v => v === 0 ? '$0' : (v > 0 ? '+' : '−') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US');
+  function varianceHTML(fc, opts = {}) {
+    const b = fc && fc.data && fc.data.income_bridge;
+    if (!b) return '<div class="ps-sub">No income variance on file yet.</div>';
+    injectCss();
+    let n = 0; const notes = [], pc = v => b.from && b.to <= 3 * b.from ? (v / b.from * 100).toFixed(1) + '%' : '—';   // a one-month first year: no percentages
+    const rows = b.rows.map(r => {
+      let mark = '';
+      if (r.foot) { n++; mark = `<sup>${n}</sup>`; notes.push(`<li><b>${esc(r.label)}:</b> ${esc(r.foot)}</li>`); }
+      return `<tr><td style="white-space:normal">${esc(r.label)}${mark}</td><td class="${r.amount < 0 ? 'neg' : ''}">${sgn(r.amount)}</td><td>${pc(r.amount)}</td></tr>`;
+    }).join('');
+    const ch = b.to - b.from;
+    return `<table class="ps-t ps-iv"><thead><tr><th>Income variance</th><th>Amount</th><th>% of ${b.from_year}</th></tr></thead><tbody>
+      <tr class="k"><td>${b.from_year} income</td><td>${fmtD(b.from)}</td><td></td></tr>${rows}
+      <tr class="k"><td>${b.to_year} income</td><td>${fmtD(b.to)}</td><td></td></tr>
+      <tr><td>Total change</td><td class="${ch < 0 ? 'neg' : ''}"><b>${sgn(ch)}</b></td><td><b>${pc(ch)}</b></td></tr></tbody></table>
+      ${opts.split ? '' : varianceNotes(b, notes)}`;
+  }
+  function varianceNotes(b, notes) {
+    if (!notes) { notes = b.rows.filter(r => r.foot).map(r => `<li><b>${esc(r.label)}:</b> ${esc(r.foot)}</li>`); }
+    return `<ol class="ps-ivn">${notes.join('')}</ol><div class="ps-note">${esc(b.basis)}. Free rent is a deduction: a plus means less free rent than the year before.${(b.notes || []).map(x => ' ' + esc(x)).join('')}</div>`;
+  }
+  function varianceChart(fc, W = 640, H = 430) {
+    const b = fc && fc.data && fc.data.income_bridge; if (!b) return '';
+    const bars = [{ l: b.from_year + ' income', a: 0, z: b.from, t: 1 }]; let run = b.from;
+    b.rows.filter(r => r.amount).forEach(r => { bars.push({ l: r.label, a: run, z: run + r.amount, v: r.amount }); run += r.amount; });
+    bars.push({ l: b.to_year + ' income', a: 0, z: b.to, t: 1 });
+    const pts = bars.slice(1, -1).flatMap(x => [x.a, x.z]).concat([b.from, b.to]);
+    const hi = Math.max(...pts), lo0 = Math.min(...pts), lo = Math.max(0, lo0 - (hi - lo0) * .35), L = 218, R = 76, rh = (H - 8) / bars.length;
+    const x = v => L + (Math.max(v, lo) - lo) / ((hi - lo) || 1) * (W - L - R);
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Income bridge">${bars.map((k, i) => {
+      const y = 4 + i * rh, x0 = k.t ? L : Math.min(x(k.a), x(k.z)), x1 = k.t ? x(k.z) : Math.max(x(k.a), x(k.z)), c = k.t ? '#12355b' : k.v < 0 ? '#c0392b' : '#1a7f4b';
+      return `<text x="${L - 8}" y="${y + rh / 2 + 4}" text-anchor="end" font-size="11" fill="currentColor"${k.t ? ' font-weight="700"' : ''}>${esc(k.l)}</text><rect x="${x0.toFixed(1)}" y="${(y + rh * .18).toFixed(1)}" width="${Math.max(1.5, x1 - x0).toFixed(1)}" height="${(rh * .64).toFixed(1)}" rx="2" fill="${c}"/><text x="${(x1 + 5).toFixed(1)}" y="${y + rh / 2 + 4}" font-size="11" fill="currentColor"${k.t ? ' font-weight="700"' : ''}>${k.t ? fmtM(k.z) : (k.v < 0 ? '−' : '+') + fmtK(Math.abs(k.v)).replace(/^\+/, '')}</text>`;
+    }).join('')}</svg>${lo > 0 ? '<div class="ps-note">Bars start above zero so the changes can be seen.</div>' : ''}`;
+  }
+
   // ── site tab: Forecast & Cash ──
   function forecastTabHTML(snap) {
     injectCss();
@@ -458,6 +496,8 @@
         <h4 style="margin:0">Annual cash flow &amp; forecast</h4>
         <span class="ps-sub">${fc ? 'Updated ' + esc(fc.as_of) + (fc.data && fc.data.uw_source ? ' · ' + esc(fc.data.uw_source) : '') : ''}</span></div>
         <div style="overflow-x:auto;margin-top:6px">${forecastHTML(fc)}</div><div style="max-width:620px;margin-top:10px">${exitHTML(fc)}</div></div>
+      ${fc && fc.data && fc.data.income_bridge ? `<div class="ps-card"><h4>Income variance: ${fc.data.income_bridge.from_year} to ${fc.data.income_bridge.to_year}</h4>
+        <div class="ps-grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))"><div style="overflow-x:auto">${varianceHTML(fc)}</div><div>${varianceChart(fc)}</div></div></div>` : ''}
       <div class="ps-grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
         <div class="ps-card"><h4>Occupancy at year end</h4>${occupancyChart(fc, snap.stacking)}</div>
         <div class="ps-card"><h4>Capital plan</h4>${capexHTML(fc)}</div>
@@ -517,6 +557,7 @@
   .rp-small table.ps-t{font-size:10px}
   .rp-small table.ps-t th,.rp-small table.ps-t td{padding:1.5px 6px}
   .rp-small .ps-narr li{font-size:11px}
+  .rp-iv table.ps-t{font-size:14px}.rp-iv table.ps-t td,.rp-iv table.ps-t th{padding:5px 8px}.rp-iv .ps-ivn{font-size:12.5px;line-height:1.35}.rp-iv .ps-note{font-size:11px}
   .noprint{position:fixed;top:10px;right:10px}
   @media print{.noprint{display:none}}
   @media screen{body{background:#e9ecef}.rp-page{background:#fff;margin:.3in auto;padding:.35in;width:17in;height:11in;box-shadow:0 2px 12px rgba(0,0,0,.15)}}
@@ -537,7 +578,7 @@
       ${meta.photo ? `<img class="photo" src="${esc(meta.photo)}" alt="">` : ''}
       <div><h1>${esc(meta.name || '')}</h1><div class="s">${esc(sub)}${meta.sqft ? ' · ' + sf(meta.sqft) + ' SF' : ''}</div></div>
       <div class="r"><b>Monthly property snapshot — ${esc(month)}</b><br>Prepared ${esc(asOf)} · First Mile Capital · Confidential</div></div>`;
-    const foot = (n) => `<div class="rp-foot"><span>Sources: ${esc([st && st.source_file, fc && fc.data && fc.data.uw_source, cash && cash.source_file].filter(Boolean).join(' · '))}</span><span>Page ${n} of 2</span></div>`;
+    const foot = (n) => `<div class="rp-foot"><span>Sources: ${esc([st && st.source_file, fc && fc.data && fc.data.uw_source, cash && cash.source_file].filter(Boolean).join(' · '))}</span><span>Page ${n} of ${fc && fc.data && fc.data.income_bridge ? 3 : 2}</span></div>`;
     const curY = new Date(asOf).getFullYear();
     const fy = fc && fc.data && (fc.data.years || []).find(y => y.year === curY);
     const ny = fc && fc.data && (fc.data.years || []).find(y => y.year === curY + 1);
@@ -574,7 +615,14 @@
             ${fc && fc.data && (fc.data.adjustments || []).length ? `<h3 style="margin-top:.12in">Changes vs. the underwriting file</h3><ul class="ps-narr">${fc.data.adjustments.map(a => `<li><b>${a.year}</b> ${fmtK(a.noi_delta)} NOI — ${esc(a.reason)}</li>`).join('')}</ul>` : ''}
           </div></div>
       </div>${foot(2)}</div>`;
-    return p1 + p2;
+    const iv = fc && fc.data && fc.data.income_bridge;
+    const p3 = iv ? `<div class="rp-page">${head('Income variance, ' + iv.from_year + ' to ' + iv.to_year)}
+      <div class="rp-body rp-iv" style="grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr">
+        <div class="rp-box"><h3>What changes income from ${iv.from_year} to ${iv.to_year}</h3>${varianceHTML(fc, { split: true })}</div>
+        <div class="rp-box"><h3>Bridge</h3>${varianceChart(fc, 700, 400)}</div>
+        <div class="rp-box" style="grid-column:1/-1;overflow:hidden"><h3>Notes</h3>${varianceNotes(iv)}</div>
+      </div>${foot(3)}</div>` : '';
+    return p1 + p2 + p3;
   }
   // Shrinks a page's text just enough that no box is cut off at the bottom (runs in the report document).
   const FIT = `<script>(function(){
