@@ -351,7 +351,10 @@
     const hasSt = cp.projects.some(p => p.status);
     const hasCm = cp.projects.some(p => p.commitment);
     const sum = l => l.reduce((a, p) => a + (+p.amount || 0), 0);
-    const ord = l => l.slice().sort((x, y) => (x.commitment === 'speculative') - (y.commitment === 'speculative'));
+    // a tenant's TI and LC sit together (TI first), tenants by combined amount, everything largest first (Morris 2026-12-30)
+    const who = p => p.tenant || p.project, isLC = p => /^lc\b/i.test(p.category || '');
+    const ord = l => { const t = {}; l.forEach(p => { t[who(p)] = (t[who(p)] || 0) + (+p.amount || 0); });
+      return l.slice().sort((x, y) => who(x) === who(y) ? isLC(x) - isLC(y) || y.amount - x.amount : t[who(y)] - t[who(x)] || (who(x) < who(y) ? -1 : 1)); };
     const groups = CX_GROUPS.map(([k, t]) => [k, t, ord(cp.projects.filter(p => cxGroup(p) === k))]).filter(g => g[2].length);
     const totalAmt = cp.total != null ? cp.total : sum(cp.projects);
     const remainingAmt = cp.projects.reduce((a, p) => a + (p.remaining != null ? +p.remaining : (p.status === 'paid' ? 0 : +p.amount || 0)), 0);
@@ -381,7 +384,8 @@
         }
         left = blocks.slice(0, best).flat(); right = blocks.slice(best).flat();
       } else if (nRows > 14) {   // one long section: break between projects, never next to its header or subtotal
-        const list = groups[0][2], at = Math.min(list.length - 2, Math.ceil(nRows / 2) - 1);
+        const list = groups[0][2]; let at = Math.min(list.length - 2, Math.ceil(nRows / 2) - 1);
+        while (at > 1 && who(list[at]) === who(list[at - 1])) at--;   // never split a tenant's TI and LC
         left = blocks[0].slice(0, 1 + at);
         right = [blocks[0][0].replace('</td>', ' (continued)</td>'), ...blocks[0].slice(1 + at)];
       }
@@ -471,7 +475,7 @@
   }
   function varianceNotes(b, notes) {
     if (!notes) { notes = b.rows.filter(r => r.foot).map(r => `<li><b>${esc(r.label)}:</b> ${esc(r.foot)}</li>`); }
-    return `<ol class="ps-ivn">${notes.join('')}</ol><div class="ps-note">${esc(b.basis)}. Free rent is a deduction: a plus means less free rent than the year before.${(b.notes || []).map(x => ' ' + esc(x)).join('')}</div>`;
+    return `<ol class="ps-ivn">${notes.join('')}</ol><div class="ps-note">${esc(b.basis)}. Free rent is a deduction: a plus means less free rent than the year before.${b.psf_note ? ' ' + esc(b.psf_note) + '.' : ''}${(b.notes || []).map(x => ' ' + esc(x)).join('')}</div>`;
   }
   function varianceChart(fc, W = 640, H = 430) {
     const b = fc && fc.data && fc.data.income_bridge; if (!b) return '';

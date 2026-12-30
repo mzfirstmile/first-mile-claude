@@ -302,13 +302,15 @@ def apply_uw_and_capex(snap, uw, cx):
     norm = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())[:40]
     by = {norm(i.get("project")): i for i in (cx or [])}
     for p in projects:
-        for k in ("status", "paid", "paid_dates", "remaining", "expected_pay", "commitment"):
+        for k in ("status", "paid", "paid_dates", "remaining", "expected_pay", "commitment", "tenant"):
             p.pop(k, None)
         i = by.get(norm(p.get("project")))
         if i:
-            for k in ("status", "paid", "paid_dates", "remaining", "expected_pay", "commitment"):
+            for k in ("status", "paid", "paid_dates", "remaining", "expected_pay", "commitment", "tenant"):
                 if i.get(k) is not None:
                     p[k] = i[k]
+        if p.get("commitment") in ("contractual", "speculative") and not p.get("tenant"):
+            print(f"WARNING {snap['property_id']}: no tenant tag in capex_status.json for {p['project']}")
 
 
 def apply_reserve_policy(snap, d, pol):

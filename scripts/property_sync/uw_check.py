@@ -10,14 +10,14 @@ ROOT = os.path.expanduser("~/Library/CloudStorage/Dropbox-FirstMileProp/")
 A = "Annual CF - Current Q4 2026"
 # pid: (file, sheet, NOI row, year row or first year, unit, [first col, last col])
 SPEC = {
-    "recqfxJfdqCXCLOuD": ("2.1*/61 S*/0*/H*/Ongoing*/61 SP*v15 2026.xlsx", A, 33, 6, 1, 4, 14),
-    "recQX1kpeJKqIzvkU": ("2.1*/Paramus Plaza/0*/H*/ongoing*/*v9 2026.xlsx", A, 32, 6, 1, 5, 11),
-    "recUUsUChvL3yQ96g": ("2.1*/340*/0*/H*/340 Ongoing*/*2026 actuals v2.xlsx", "Monthly CF", 31, 4, 1, 3, 90),
-    "recF3zFKbY4wJ4P40": ("2.1*/1700*/0*/H*/ReCap*/2026/*V15*.xlsx", "Monthly CF", 119, 4, 1, 3, 80),
-    "recRBRiverCentr01": ("2.1*/Red Bank*/Und*/*12.30.26.xlsx", "Cash Flows", 38, "2026", 1000, 3, 8),
-    "recxF4R64gbb5Sowj": ("2.1*/575*/0*/H*/10 Year Cash Flow/*v11.xlsx", "10 Year Cash Flow", 67, "2026,2027,0,2028,2029,2030,2031", 1, 2, 8),
-    "prop_deforest": ("2.1*/1 & 25*/0*/H*/*v22 12.30.xlsx", "Monthly CF", 145, 4, 1, 3, 80),
-    "prop_132_40_metropolitan": ("2.2*/132*/**/132-140 Metro UW v12*.xlsx", "Monthly CF", 58, 4, 1, 3, 90),
+    "recqfxJfdqCXCLOuD": ("2.1*/61 S*/0*/H*/Ongoing*/61 SP*v16 2026.xlsx", A, 33, 6, 1, 4, 14),
+    "recQX1kpeJKqIzvkU": ("2.1*/Paramus Plaza/0*/H*/ongoing*/*v10 2026.xlsx", A, 32, 6, 1, 5, 11),
+    "recUUsUChvL3yQ96g": ("2.1*/340*/0*/H*/340 Ongoing*/*2026 actuals v3.xlsx", "Monthly CF", 31, 4, 1, 3, 90),
+    "recF3zFKbY4wJ4P40": ("2.1*/1700*/0*/H*/ReCap*/2026/*V16*.xlsx", "Monthly CF", 119, 4, 1, 3, 80),
+    "recRBRiverCentr01": ("2.1*/Red Bank*/Und*/*12.30.26 v2.xlsx", "Cash Flows", 38, "2026", 1000, 3, 8),
+    "recxF4R64gbb5Sowj": ("2.1*/575*/0*/H*/10 Year Cash Flow/*v12.xlsx", "10 Year Cash Flow", 67, "2026,2027,0,2028,2029,2030,2031", 1, 2, 8),
+    "prop_deforest": ("2.1*/1 & 25*/0*/H*/*v23 12.30.xlsx", "Monthly CF", 145, 4, 1, 3, 80),
+    "prop_132_40_metropolitan": ("2.2*/132*/**/132-140 Metro UW v13*.xlsx", "Monthly CF", 58, 4, 1, 3, 90),
     "prop_60_18_metropolitan": ("2.2*/60-18*/**/60-18 Metro Uw 12.30.26.xlsx", "Summary", 26, 7, 1, 19, 120),
 }   # 41 Flatbush has no underwriting
 
