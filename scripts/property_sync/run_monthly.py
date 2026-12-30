@@ -284,6 +284,8 @@ def cmd_email(a):
     if hold:
         print("NOT SENT: " + hold + " See README, 'Ask Morris before emailing'.")
         sys.exit(2)
+    if not s.get("billing_emailed"):   # runs with the snapshots every month (Morris 2026-12-30)
+        print("WARNING: the billing audit for this month has not been emailed (billing_audit.py, then billing_email.py --send)")
     intro = (f"<p>Attached {'are the monthly property snapshot and the debt snapshot' if debt else 'is the monthly property snapshot'} for {month}.</p>"
              "<p><b>Page 1, portfolio summary:</b></p><ul>"
              "<li>Projected IRR and equity multiple for each property, next to the original underwriting at closing</li>"

@@ -364,6 +364,27 @@ after debt adds up); `run_monthly.py pdfs` runs it and refuses to build on a mis
 pattern in `uw_check.py` and `exit_caps.py`. 340 Mt Kemble and 1700 carry a "2027 Forecast" tab (budget by month + adjustments)
 that feeds Monthly CF; add the same tab for the next year when its budget is approved. Prior versions go to the folder's Archive.
 
+## Billing audit (Morris 2026-12-30)
+Runs with the monthly snapshot job: did Accounting bill, and collect, everything each lease calls for? Results go to Morris and Anthony.
+
+1. Lease record: `~/fm-jobs/property-sync/billing/leases/<property_id>.json`, taken from signed leases, amendments and commencement
+   letters only (rules and shape in `billing/LEASE_ABSTRACT_BRIEF.md`). Each month look in Dropbox for new amendments and commencement
+   letters first and update the record. Never fill it from the rent roll, the budget or the underwriting: that would test Yardi against itself.
+2. `python3 billing_audit.py`: finds the newest Yardi rent roll and aged receivables in each property folder (each must add to its own
+   total), and compares (a) rent billed per tenant with the lease for that month, including steps, free rent, lease end and area,
+   (b) booked base rent less concessions with the leases for every month of the year, (c) balances over 30 and 90 days. It also lists
+   changes due in the next 75 days and dates no document settles. Fields on a lease record: `yardi` = regex for its Yardi name,
+   `separate_charge` = rent billed outside the rent roll's rent column (roof, parking), `left` = date a tenant left early.
+3. Check every finding against the lease page, the ledger and Accounting's files (0. Overall Property Management/AR & AP Tracking:
+   deposit tracker, SOPs) before calling it an error. CAM, tax and electric: compare the billed estimate with the lease's base year,
+   NNN share, caps and the last reconciliation.
+4. Dates or terms no document settles are questions for Morris: `run_monthly.py questions --add`, sent with the other questions.
+   Record an explained difference in `billing/settled.json` so it is not raised again.
+5. Write `billing/reports/<month>_review.json` (shape in `billing_email.py`), preview with `billing_email.py`, then `--send`. It goes only
+   to Morris and Anthony, once a month. Anything unproven goes under "Not confirmed yet", never as an error.
+
+Covers the six properties billed in Yardi. Red Bank (Paramount), 41 Flatbush (JLL) and the Metropolitan Avenue properties are billed by others.
+
 ## Capital plan order (Morris 2026-12-30)
 On the site, partner PDF and cash report a tenant's TI and commission sit in consecutive rows (TI first), tenants are sorted by their
 combined amount, and base building and one-time items by amount, largest first. The grouping uses `tenant` on each TI / LC item in
