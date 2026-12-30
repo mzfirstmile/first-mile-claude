@@ -26,7 +26,7 @@ A61 = "Annual CF - Current Q4 2026"
 # NJ deals: 4.5% all-in = 1% selling costs + the 3.5% NJ Graduated Percent Fee (Morris 2026-12-23)
 # dates None = yearly periods with a plain IRR · sale: date when the file has no dated columns
 SPEC = {
-    "recqfxJfdqCXCLOuD": dict(file="2.1*/61 S*/0*/H*/Ongoing*/61 SP*v13 2026.xlsx", cf=("Current Returns Summary", 73, "D", "N"),
+    "recqfxJfdqCXCLOuD": dict(file="2.1*/61 S*/0*/H*/Ongoing*/61 SP*v14 2026.xlsx", cf=("Current Returns Summary", 73, "D", "N"),
                               dates=("Current Returns Summary", 9, "D", "N"), price=(A61, "C80"), cap=("Assumptions", "C8"), cost=.045,
                              
                               t12=[(A61, "I34", 1)]),

@@ -207,7 +207,7 @@ Paramount's COA and is not loaded by `sync_gl.py`; its snapshot uses Paramount's
 
 If the source stacking plan shows a suite as leased and there is no lease or amendment on file, ask Morris and keep the plan as drawn until he answers. A deal he calls done stays leased, counts in occupancy, and its TI/LC lines stay `contractual`.
 
-- **61 S Paramus Suite 580 (Pronomics expansion, 4,105 SF, $44.00):** amendment not signed as of 12/22/26, but Morris says it is basically a done deal, just waiting for signature (kept as a rent note on the suite; remove it once signed). Keep it leased and contractual.
+- **61 S Paramus, Pronomics (suites 550 and 580):** First Amendment signed 12/22/26, carried in UW v14. Both suites end 10 years after suite 580 is delivered; 8/1/27 delivery is an estimate that depends on the building permit, so move the rent start, both expirations and the 2027 base year when the commencement letter arrives. The commission is an estimate (no agreement on file) and the build-out stays at the budget amount until a contractor contract is signed.
 
 ## Layout check, every property, every run (Morris 2026-12-22)
 

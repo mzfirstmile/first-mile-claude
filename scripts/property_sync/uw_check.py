@@ -10,7 +10,7 @@ ROOT = os.path.expanduser("~/Library/CloudStorage/Dropbox-FirstMileProp/")
 A = "Annual CF - Current Q4 2026"
 # pid: (file, sheet, NOI row, year row or first year, unit, [first col, last col])
 SPEC = {
-    "recqfxJfdqCXCLOuD": ("2.1*/61 S*/0*/H*/Ongoing*/61 SP*v13 2026.xlsx", A, 33, 6, 1, 4, 14),
+    "recqfxJfdqCXCLOuD": ("2.1*/61 S*/0*/H*/Ongoing*/61 SP*v14 2026.xlsx", A, 33, 6, 1, 4, 14),
     "recQX1kpeJKqIzvkU": ("2.1*/Paramus Plaza/0*/H*/ongoing*/*v9 2026.xlsx", A, 32, 6, 1, 5, 11),
     "recUUsUChvL3yQ96g": ("2.1*/340*/0*/H*/340 Ongoing*/*2026 actuals v2.xlsx", "Monthly CF", 31, 4, 1, 3, 90),
     "recF3zFKbY4wJ4P40": ("2.1*/1700*/0*/H*/ReCap*/2026/*V15*.xlsx", "Monthly CF", 119, 4, 1, 3, 80),
